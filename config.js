@@ -49,4 +49,39 @@ export const CONFIG = {
     {
       name: "focal_plane",
       depth: 1.0,          // Moves 1:1 with the player's Petri dish plane
-      count: 110
+      count: 110,
+      minRadius: 1.0,
+      maxRadius: 3.2,
+      color: "rgba(210, 240, 230, 0.28)",
+      driftSpeed: 12,
+    },
+    {
+      name: "foreground_bokeh",
+      depth: 1.35,         // Moves faster than the camera (floating close to the lens)
+      count: 35,
+      minRadius: 3.5,
+      maxRadius: 9.0,
+      color: "rgba(160, 220, 210, 0.09)",
+      driftSpeed: 18,
+    },
+  ],
+
+  // Swappable visual theme (default: Dark-Field Amber/Teal Agar)
+  theme: {
+    backgroundInner: "#18140d",     // Warm subtle amber center
+    backgroundOuter: "#050707",     // Deep dark-field rim
+    eyepieceVignette: "rgba(0, 0, 0, 0.72)",
+    dishRimStroke: "rgba(170, 220, 210, 0.32)",
+    dishRimGlow: "rgba(120, 200, 185, 0.12)",
+
+    // Player protozoan cell palette
+    cellCoreGlow: "rgba(175, 245, 235, 0.26)",
+    cellEdgeFill: "rgba(110, 195, 185, 0.10)",
+    cellMembraneStroke: "rgba(205, 255, 245, 0.80)",
+    cellCiliaStroke: "rgba(195, 245, 235, 0.28)",
+    nucleusGlow: "rgba(210, 255, 240, 0.88)",
+    nucleusCore: "rgba(255, 250, 220, 0.95)",
+    granuleColor: "rgba(220, 245, 230, 0.45)",
+    vacuoleStroke: "rgba(190, 245, 235, 0.32)",
+  },
+};
