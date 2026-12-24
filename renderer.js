@@ -3,8 +3,9 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
  *       drifting food microbes, Petri dish rim, double-walled soft-body player
- *       cell with propulsive cilia, physics-driven flagella chains, active
- *       pseudopod engulfment, visible digesting food vacuoles, and vignette.
+ *       cell with propulsive cilia, physics-driven flagella chains, gloopy
+ *       single-to-split elastic engulfment tethers, digesting food vacuoles,
+ *       and eyepiece vignette.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -98,7 +99,6 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   ctx.globalAlpha = 1;
 }
 
-// Draw a single glowing amber/gold food microbe at (x, y)
 function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme) {
   const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
   const r = radius * pulse;
@@ -124,7 +124,6 @@ function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme) {
   ctx.stroke();
 }
 
-// Draw drifting glowing amber/gold food microbes around the Petri dish
 function drawFoodMicrobes(ctx, foods, time, theme) {
   for (const f of foods) {
     drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme);
@@ -154,6 +153,115 @@ function drawTrailingFlagella(ctx, player, theme) {
     const last = nodes[nodes.length - 1];
     ctx.lineTo(last.x, last.y);
     ctx.stroke();
+  }
+}
+
+// Draw the gloopy single-to-split elastic tether for each active engulfment
+function drawPseudopodTethers(ctx, player, time, theme) {
+  for (const e of player.engulfing) {
+    const cosA = Math.cos(e.angle);
+    const sinA = Math.sin(e.angle);
+    const perpX = -sinA;
+    const perpY = cosA;
+
+    // Food center in world space
+    const foodDist = e.dist * player.radius;
+    const foodX = player.x + cosA * foodDist;
+    const foodY = player.y + sinA * foodDist;
+
+    // Root anchor on the cell membrane
+    const rootDist = player.radius * 0.96;
+    const rootX = player.x + cosA * rootDist;
+    const rootY = player.y + sinA * rootDist;
+
+    // Near edge of the food microbe (where the single strand splits)
+    const collarR = e.radius + 2.2;
+    const contactX = foodX - cosA * collarR;
+    const contactY = foodY - sinA * collarR;
+
+    // Phase timing: 0..0.38 single shoot, 0.38..0.68 split wrap, 0.68..1.0 elastic pull
+    const p = e.progress;
+    const extendT = Math.min(1, p / 0.38);
+    const smoothExtend = 1 - Math.pow(1 - extendT, 3);
+    const wrapT = p <= 0.38 ? 0 : Math.min(1, (p - 0.38) / 0.30);
+    const smoothWrap = wrapT * wrapT * (3 - 2 * wrapT);
+
+    // Current tip of the single elastic strand
+    const tipX = rootX + (contactX - rootX) * smoothExtend;
+    const tipY = rootY + (contactY - rootY) * smoothExtend;
+
+    // Subtle elastic sway during extension/retraction
+    const tetherLen = Math.hypot(tipX - rootX, tipY - rootY);
+    const sway = Math.sin(time * 16 + e.phase) * (p < 0.68 ? 2.4 : 1.0) * smoothExtend;
+    const midX = (rootX + tipX) / 2 + perpX * sway;
+    const midY = (rootY + tipY) / 2 + perpY * sway;
+
+    // Strand gets slightly thinner when stretched long and thicker as it reels in
+    const tensionWidth = Math.max(1.2, 3.2 - tetherLen * 0.032) * (p >= 0.68 ? 1.18 : 1.0);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Draw the food microbe itself first so the gloopy arms wrap over it
+    drawSingleFood(ctx, foodX, foodY, e.radius, e.phase, 3.2, time, theme);
+
+    // Only draw external tether while food is outside or crossing the membrane
+    if (foodDist > player.radius * 0.78) {
+      // Soft glowing base foot merging smoothly into the outer membrane wall
+      ctx.fillStyle = theme.cellCoreGlow;
+      ctx.beginPath();
+      ctx.arc(rootX, rootY, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Phase 1 & 3: Single elastic tapering tether
+      // Outer soft gloopy halo
+      ctx.strokeStyle = theme.cellCoreGlow;
+      ctx.lineWidth = tensionWidth + 2.4;
+      ctx.beginPath();
+      ctx.moveTo(rootX, rootY);
+      ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+      ctx.stroke();
+
+      // Crisp inner membrane filament
+      ctx.strokeStyle = theme.cellMembraneStroke;
+      ctx.lineWidth = tensionWidth;
+      ctx.beginPath();
+      ctx.moveTo(rootX, rootY);
+      ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+      ctx.stroke();
+
+      // Phase 2 & 3: Split into two arms wrapping tightly around the microbe
+      if (wrapT > 0) {
+        // Angle facing back toward the cell center (where the strand meets the food)
+        const backAngle = e.angle + Math.PI;
+        const arcSpan = Math.PI * smoothWrap;
+
+        // Soft gloopy collar glow
+        ctx.strokeStyle = theme.cellCoreGlow;
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.arc(foodX, foodY, collarR, backAngle, backAngle + arcSpan, false);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(foodX, foodY, collarR, backAngle, backAngle - arcSpan, true);
+        ctx.stroke();
+
+        // Crisp encircling membrane strands
+        ctx.strokeStyle = theme.cellMembraneStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(foodX, foodY, collarR, backAngle, backAngle + arcSpan, false);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(foodX, foodY, collarR, backAngle, backAngle - arcSpan, true);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
   }
 }
 
@@ -219,15 +327,10 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Draw food microbes currently being pulled inside by pseudopod arms
-  for (const e of player.engulfing) {
-    const dist = e.dist * player.radius;
-    const ex = player.x + Math.cos(e.angle) * dist;
-    const ey = player.y + Math.sin(e.angle) * dist;
-    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme);
-  }
+  // 3. Gloopy single-to-split elastic tethers wrapping & pulling food in
+  drawPseudopodTethers(ctx, player, time, theme);
 
-  // 4. Continuous translucent cytoplasm fill (stretches out around engulfing food)
+  // 4. Continuous translucent cytoplasm fill
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
     player.x - player.radius * 0.15,
