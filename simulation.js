@@ -1,11 +1,12 @@
 /**
  * simulation.js
- * WHAT: Pure physics, world state, and update loop for Microbe Lab (Slice 1B+).
+ * WHAT: Pure physics, world state, and update loop for Microbe Lab (Slice 2).
  * HOW:  Updates player position, velocity, spring-damped soft-body membrane,
  *       progressive flagella chains (growing from 2 -> 5 with cell size),
  *       organelles (mitochondria, vacuoles, granules), drifting food microbes
  *       with zoom-compensated spawning, grab-range phagocytosis, stomach limits,
- *       incremental growth, camera zoom-out, and ambient parallax debris.
+ *       incremental growth, patrolling/chasing macro-predators with knockback
+ *       and invulnerability cooldown, camera zoom-out, and parallax debris.
  * WHY:  Keeping ZERO `document`, `window`, or `canvas` references here makes
  *       the core simulation completely portable, predictable, and easy to test.
  */
@@ -42,7 +43,6 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
     if (Math.hypot(x - playerX, y - playerY) >= minDistFromPlayer) break;
   }
 
-  // Gently compensate newly spawned food radius as camera zooms out
   const zoomScale = 1 / Math.max(0.65, zoom);
   const baseRadius =
     foodCfg.minRadius + Math.random() * (foodCfg.maxRadius - foodCfg.minRadius);
@@ -62,6 +62,38 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
   };
 }
 
+function createPredator(world, predCfg, minDistFromPlayer = 420, playerX = 0, playerY = 0) {
+  let x = 0;
+  let y = 0;
+  const maxR = world.radius - predCfg.maxRadius - 90;
+
+  for (let tries = 0; tries < 16; tries++) {
+    const p = randomPointInCircle(maxR);
+    x = p.x;
+    y = p.y;
+    if (Math.hypot(x - playerX, y - playerY) >= minDistFromPlayer) break;
+  }
+
+  const radius =
+    predCfg.minRadius + Math.random() * (predCfg.maxRadius - predCfg.minRadius);
+  const heading = Math.random() * Math.PI * 2;
+  const speed = predCfg.patrolSpeed * (0.75 + Math.random() * 0.5);
+
+  return {
+    x,
+    y,
+    vx: Math.cos(heading) * speed,
+    vy: Math.sin(heading) * speed,
+    heading,
+    radius,
+    phase: Math.random() * Math.PI * 2,
+    state: "patrol", // "patrol" | "chase"
+    wanderTimer: 1.5 + Math.random() * 2.5,
+    wanderAngle: heading,
+    spikeCount: 9 + Math.floor(Math.random() * 4),
+  };
+}
+
 function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
@@ -69,9 +101,15 @@ function wrapAngle(a) {
 }
 
 export function createInitialState(config) {
-  const { world, player, food: foodCfg, parallaxLayers, camera } = config;
+  const {
+    world,
+    player,
+    food: foodCfg,
+    predators: predCfg,
+    parallaxLayers,
+    camera,
+  } = config;
 
-  // Pool of internal organelles; more become visible as the cell grows
   const granules = [];
   for (let i = 0; i < 28; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -83,7 +121,7 @@ export function createInitialState(config) {
       alpha: 0.25 + Math.random() * 0.45,
       phase: Math.random() * Math.PI * 2,
       speed: 0.5 + Math.random() * 1.1,
-      unlockAt: i < 14 ? 0 : (i - 14) / 14, // First 14 always visible
+      unlockAt: i < 14 ? 0 : (i - 14) / 14,
     });
   }
 
@@ -100,7 +138,6 @@ export function createInitialState(config) {
     });
   }
 
-  // Bean-shaped mitochondria organelles that appear progressively with growth
   const mitochondria = [];
   for (let i = 0; i < 6; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -119,6 +156,13 @@ export function createInitialState(config) {
   const foods = [];
   for (let i = 0; i < foodCfg.count; i++) {
     foods.push(createFoodMicrobe(world, foodCfg, player.baseRadius * 2.4, 0, 0, camera.baseZoom));
+  }
+
+  const predators = [];
+  if (predCfg) {
+    for (let i = 0; i < predCfg.count; i++) {
+      predators.push(createPredator(world, predCfg, 460, 0, 0));
+    }
   }
 
   const layers = parallaxLayers.map((layer) => {
@@ -154,9 +198,11 @@ export function createInitialState(config) {
       heading: -Math.PI / 2,
       radius: player.baseRadius,
       targetRadius: player.baseRadius,
-      growthProgress: 0, // 0 at baseRadius, 1 at maxRadius
+      growthProgress: 0,
       speedRatio: 0,
       maxStomachs: foodCfg.baseStomachs,
+      hitCooldown: 0, // Invulnerability timer after predator collision
+      hitFlash: 0,    // Visual flash intensity (0..1)
       granules,
       vacuoles,
       mitochondria,
@@ -167,6 +213,7 @@ export function createInitialState(config) {
       flagella: [createFlagellum(-0.22, 12), createFlagellum(0.22, 12)],
     },
     foods,
+    predators,
     camera: {
       x: 0,
       y: 0,
@@ -177,9 +224,19 @@ export function createInitialState(config) {
 }
 
 export function updateSimulation(state, input, config, dt) {
-  const { world, player: pCfg, food: fCfg, camera: cCfg } = config;
+  const {
+    world,
+    player: pCfg,
+    food: fCfg,
+    predators: predCfg,
+    camera: cCfg,
+  } = config;
   const p = state.player;
   state.time += dt;
+
+  // Decay hit cooldown & flash
+  if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+  if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 3.0);
 
   // 1. Steering thrust from floating-origin touch/mouse input
   if (input.active) {
@@ -257,7 +314,6 @@ export function updateSimulation(state, input, config, dt) {
     const idx = p.flagella.length;
     const spread = idx === 2 ? 0 : idx === 3 ? -0.44 : 0.44;
     const flag = createFlagellum(spread, 12);
-    // Start new flagellum anchored at current rear membrane so it doesn't jump
     const backX = -Math.cos(p.heading);
     const backY = -Math.sin(p.heading);
     const perpX = -backY;
@@ -323,7 +379,117 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // 8. Advance engulfment progress
+  // 8. Slice 2: Update patrolling/chasing macro-predators & player collisions
+  if (predCfg && state.predators) {
+    for (const pred of state.predators) {
+      const dx = p.x - pred.x;
+      const dy = p.y - pred.y;
+      const distToPlayer = Math.hypot(dx, dy) || 0.0001;
+
+      if (pred.state === "patrol") {
+        if (distToPlayer < predCfg.detectRange) {
+          pred.state = "chase";
+        } else {
+          pred.wanderTimer -= dt;
+          if (pred.wanderTimer <= 0) {
+            pred.wanderTimer = 1.8 + Math.random() * 2.6;
+            pred.wanderAngle = pred.heading + (Math.random() - 0.5) * 1.8;
+          }
+          const targetSpeed = predCfg.patrolSpeed;
+          const tx = Math.cos(pred.wanderAngle) * targetSpeed;
+          const ty = Math.sin(pred.wanderAngle) * targetSpeed;
+          pred.vx += (tx - pred.vx) * Math.min(1, dt * 1.8);
+          pred.vy += (ty - pred.vy) * Math.min(1, dt * 1.8);
+        }
+      } else if (pred.state === "chase") {
+        if (distToPlayer > predCfg.loseRange) {
+          pred.state = "patrol";
+          pred.wanderAngle = pred.heading;
+        } else {
+          const nx = dx / distToPlayer;
+          const ny = dy / distToPlayer;
+          pred.vx += nx * predCfg.acceleration * dt;
+          pred.vy += ny * predCfg.acceleration * dt;
+        }
+      }
+
+      // Clamp predator speed based on state
+      const maxPredSpeed =
+        pred.state === "chase" ? predCfg.chaseSpeed : predCfg.patrolSpeed;
+      const ps = Math.hypot(pred.vx, pred.vy);
+      if (ps > maxPredSpeed) {
+        pred.vx = (pred.vx / ps) * maxPredSpeed;
+        pred.vy = (pred.vy / ps) * maxPredSpeed;
+      }
+
+      if (ps > 5) {
+        const targetHeading = Math.atan2(pred.vy, pred.vx);
+        pred.heading += wrapAngle(targetHeading - pred.heading) * Math.min(1, dt * 5.0);
+      }
+
+      pred.x += pred.vx * dt;
+      pred.y += pred.vy * dt;
+
+      // Keep predators inside the Petri dish
+      const pd = Math.hypot(pred.x, pred.y);
+      const pLimit = world.radius - pred.radius - 35;
+      if (pd > pLimit && pd > 0.0001) {
+        const nx = pred.x / pd;
+        const ny = pred.y / pd;
+        pred.x = nx * pLimit;
+        pred.y = ny * pLimit;
+        const dot = pred.vx * nx + pred.vy * ny;
+        if (dot > 0) {
+          pred.vx -= 2 * dot * nx;
+          pred.vy -= 2 * dot * ny;
+        }
+        pred.wanderAngle = Math.atan2(-ny, -nx);
+      }
+
+      // Collision with player: elastic knockback + biomass loss + cooldown
+      const minDist = p.radius + pred.radius * 0.88;
+      if (distToPlayer < minDist) {
+        const nx = dx / distToPlayer;
+        const ny = dy / distToPlayer;
+
+        // Separate immediately so cells don't overlap endlessly
+        const overlap = minDist - distToPlayer;
+        p.x += nx * overlap * 0.85;
+        p.y += ny * overlap * 0.85;
+
+        if (p.hitCooldown <= 0) {
+          p.hitCooldown = predCfg.hitCooldown;
+          p.hitFlash = 1.0;
+
+          // Knock player away cleanly
+          p.vx = nx * predCfg.knockbackSpeed;
+          p.vy = ny * predCfg.knockbackSpeed;
+
+          // Recoil predator slightly
+          pred.vx -= nx * 90;
+          pred.vy -= ny * 90;
+
+          // Shave biomass (never drops below baseRadius)
+          p.targetRadius = Math.max(
+            pCfg.baseRadius,
+            p.targetRadius - predCfg.damageRadiusLoss
+          );
+
+          // Squash the player membrane at the impact angle
+          const hitAngle = Math.atan2(-ny, -nx);
+          for (let m = 0; m < pCfg.membranePoints; m++) {
+            const theta = (m / pCfg.membranePoints) * Math.PI * 2;
+            const ad = wrapAngle(theta - hitAngle);
+            if (Math.abs(ad) < 0.85) {
+              p.membraneVel[m] -= Math.cos(ad) * 2.4;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 9. Advance engulfment progress
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
     e.progress += dt / Math.max(0.75, fCfg.engulfDuration);
@@ -343,7 +509,6 @@ export function updateSimulation(state, input, config, dt) {
         mass: e.mass,
       });
 
-      // Soft inward jelly rebound when the vacuole settles inside
       const count = pCfg.membranePoints;
       for (let m = 0; m < count; m++) {
         const theta = (m / count) * Math.PI * 2;
@@ -357,7 +522,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 9. Digest engulfed food vacuoles and grow the player cell incrementally
+  // 10. Digest engulfed food vacuoles and grow the player cell incrementally
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
@@ -382,7 +547,7 @@ export function updateSimulation(state, input, config, dt) {
 
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 3.2);
 
-  // 10. Spring-damped squishy soft-body membrane
+  // 11. Spring-damped squishy soft-body membrane
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -415,7 +580,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // 11. Physics-driven flexible flagella chains
+  // 12. Physics-driven flexible flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
@@ -451,7 +616,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 12. Smooth camera follow & progressive zoom-out as cell grows
+  // 13. Smooth camera follow & progressive zoom-out as cell grows
   const camLerp = 1 - Math.exp(-cCfg.smoothing * dt);
   state.camera.x += (p.x - state.camera.x) * camLerp;
   state.camera.y += (p.y - state.camera.y) * camLerp;
@@ -460,7 +625,7 @@ export function updateSimulation(state, input, config, dt) {
   const zoomLerp = 1 - Math.exp(-cCfg.zoomSmoothing * dt);
   state.camera.zoom += (targetZoom - state.camera.zoom) * zoomLerp;
 
-  // 13. Gently drift ambient parallax debris
+  // 14. Gently drift ambient parallax debris
   for (const layer of state.layers) {
     const r = layer.spread;
     for (const pt of layer.particles) {
