@@ -1,10 +1,11 @@
 /**
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
- *       enemy scaling, proportional chipping/edible threshold, INDEPENDENT
- *       per-organelle spring inertia for BOTH player and enemy cells, organic
- *       spring-driven engulfment, random Brownian enzyme swarms, smooth
- *       under-cell blur alpha, and varied flagella.
+ *       enemy scaling, proportional chipping/edible threshold, enemy-to-enemy
+ *       elastic bouncing, INDEPENDENT per-organelle spring inertia for BOTH
+ *       player and enemy cells, organic spring-driven engulfment with bouncy
+ *       membrane snap-back, random Brownian enzyme swarms, smooth under-cell
+ *       blur alpha, and varied flagella.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
  *       zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
@@ -40,7 +41,6 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
   };
 }
 
-// Helper: give any internal organelle its own independent inertia & weight
 function stepOrganelleInertia(item, ax, ay, dt, maxDist) {
   const m = item.mass ?? 1.0;
   const forceX = -ax * (0.016 + m * 0.014);
@@ -143,7 +143,6 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
   const initVx = Math.cos(angle) * eCfg.patrolSpeed * 0.6;
   const initVy = Math.sin(angle) * eCfg.patrolSpeed * 0.6;
 
-  // Lightweight independent internal organelles for each enemy cell
   const granules = [];
   const gCount = 8 + Math.floor(Math.random() * 5);
   for (let i = 0; i < gCount; i++) {
@@ -613,7 +612,6 @@ export function updateSimulation(state, input, config, dt) {
     e.x += e.vx * dt;
     e.y += e.vy * dt;
 
-    // Step enemy's independent organelle inertia
     const eax = (e.vx - e.prevVx) / safeDt;
     const eay = (e.vy - e.prevVy) / safeDt;
     if (e.nucleus) {
@@ -726,6 +724,55 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
+  // Pairwise enemy-to-enemy elastic bounce (prevents cells overlapping)
+  for (let i = 0; i < state.enemies.length; i++) {
+    const a = state.enemies[i];
+    if (a.state === "edible") continue;
+
+    for (let j = i + 1; j < state.enemies.length; j++) {
+      const b = state.enemies[j];
+      if (b.state === "edible") continue;
+
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 0.0001;
+      const minDist = a.radius + b.radius + 2;
+
+      if (dist < minDist) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const overlap = minDist - dist;
+
+        // Weight pushback by cell area (r^2) so larger cells budge slightly less
+        const mA = a.radius * a.radius;
+        const mB = b.radius * b.radius;
+        const totalM = mA + mB;
+        const shareA = mB / totalM;
+        const shareB = mA / totalM;
+
+        // Separate positions cleanly
+        a.x -= nx * overlap * shareA;
+        a.y -= ny * overlap * shareA;
+        b.x += nx * overlap * shareB;
+        b.y += ny * overlap * shareB;
+
+        // Soft elastic bounce impulse along collision normal
+        const rvx = b.vx - a.vx;
+        const rvy = b.vy - a.vy;
+        const velAlongNormal = rvx * nx + rvy * ny;
+
+        if (velAlongNormal < 0) {
+          const restitution = 0.72;
+          const jImp = -(1 + restitution) * velAlongNormal;
+          a.vx -= nx * jImp * shareA;
+          a.vy -= ny * jImp * shareA;
+          b.vx += nx * jImp * shareB;
+          b.vy += ny * jImp * shareB;
+        }
+      }
+    }
+  }
+
   while (state.enemies.length < eCfg.count) {
     state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380));
   }
@@ -786,6 +833,7 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
+  // Fluid, organic engulfment with bouncy elastic membrane snap-back impulse
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
     e.progress += dt / Math.max(0.65, fCfg.engulfDuration);
@@ -834,12 +882,17 @@ export function updateSimulation(state, input, config, dt) {
         enzymes: createEnzymes(e.kind === "enemy" ? 9 : 5),
       });
 
+      // Bouncy elastic recoil impulse around the pinch point so the cell
+      // membrane wobbles like jelly instead of snapping flat linearly
       const count = pCfg.membranePoints;
       for (let m = 0; m < count; m++) {
         const theta = (m / count) * Math.PI * 2;
         const ad = wrapAngle(theta - e.angle);
-        if (Math.abs(ad) < 0.55) {
-          p.membraneVel[m] -= Math.cos(ad) * 1.1;
+        const absAd = Math.abs(ad);
+        if (absAd < 0.95) {
+          // Center rebounds outward/inward, flanks counter-flex slightly
+          const wave = Math.cos((absAd / 0.95) * Math.PI * 1.5);
+          p.membraneVel[m] -= wave * 2.4;
         }
       }
       p.engulfing.splice(i, 1);
@@ -914,6 +967,7 @@ export function updateSimulation(state, input, config, dt) {
 
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 5.2);
 
+  // Spring-damped squishy soft-body membrane (slightly bouncier damping = 6.2)
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -936,8 +990,8 @@ export function updateSimulation(state, input, config, dt) {
       targetOffset += proximity * sideFactor * 0.20;
     }
 
-    const stiffness = 95;
-    const damping = 9.5;
+    const stiffness = 92;
+    const damping = 6.2; // Lower damping lets the membrane visibly bounce & settle like jelly
     const force = (targetOffset - p.membraneOffsets[i]) * stiffness;
     p.membraneVel[i] += force * dt;
     p.membraneVel[i] *= Math.max(0, 1 - damping * dt);
