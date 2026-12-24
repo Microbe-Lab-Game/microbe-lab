@@ -1,12 +1,13 @@
 /**
  * renderer.js
- * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1C).
+ * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 2).
  * HOW:  Draws the deep indigo-black dark-field pond-water microscope view,
  *       calibrated zoom grid, soft bokeh depth-of-field parallax debris,
  *       undulating background Spirostomum strands, zoom-compensated food
- *       microbes, Petri dish rim, continuous double-walled cell with
- *       procedural mottled cytoplasm, varied tapering flagella, organelles,
- *       eyepiece vignette, and a minimal dark-field microscope HUD.
+ *       microbes, Petri dish rim, spiky crimson-amber macro-predators with
+ *       chase auras, continuous double-walled player cell with mottled
+ *       cytoplasm, varied tapering flagella, organelles, hit flash, eyepiece
+ *       vignette, and a minimal dark-field microscope HUD.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or add HUD elements without touching physics.
  */
@@ -304,6 +305,86 @@ function drawFoodMicrobes(ctx, foods, time, theme, zoom) {
   }
 }
 
+// Slice 2: Draw spiky crimson-amber macro-predators with pulsing chase aura
+function drawPredators(ctx, predators, time, theme) {
+  if (!predators || predators.length === 0) return;
+
+  for (const pred of predators) {
+    const isChasing = pred.state === "chase";
+    const pulseSpeed = isChasing ? 7.5 : 2.6;
+    const pulse = 1 + Math.sin(time * pulseSpeed + pred.phase) * 0.04;
+
+    // Subtle pulsing threat aura when locked on and chasing the player
+    if (isChasing) {
+      const auraR = pred.radius * (1.55 + Math.sin(time * 9 + pred.phase) * 0.1);
+      const aura = ctx.createRadialGradient(
+        pred.x,
+        pred.y,
+        pred.radius * 0.6,
+        pred.x,
+        pred.y,
+        auraR
+      );
+      aura.addColorStop(0, "rgba(255, 75, 55, 0.22)");
+      aura.addColorStop(1, "rgba(255, 45, 35, 0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(pred.x, pred.y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Spiky jagged dark-field membrane silhouette
+    const pts = [];
+    const totalVerts = pred.spikeCount * 2;
+    for (let i = 0; i < totalVerts; i++) {
+      const theta = pred.heading + (i / totalVerts) * Math.PI * 2;
+      const isSpike = i % 2 === 0;
+      const spikeWobble = Math.sin(time * 3.8 + i * 1.3 + pred.phase) * 0.04;
+      const r =
+        pred.radius *
+        pulse *
+        (isSpike ? 1.14 + spikeWobble : 0.88 - spikeWobble * 0.5);
+      pts.push({
+        x: pred.x + Math.cos(theta) * r,
+        y: pred.y + Math.sin(theta) * r,
+      });
+    }
+
+    traceSmoothClosedLoop(ctx, pts);
+    const fillGrad = ctx.createRadialGradient(
+      pred.x,
+      pred.y,
+      pred.radius * 0.12,
+      pred.x,
+      pred.y,
+      pred.radius * 1.25
+    );
+    fillGrad.addColorStop(0, theme.predatorCoreGlow);
+    fillGrad.addColorStop(1, theme.predatorEdgeFill);
+    ctx.fillStyle = fillGrad;
+    ctx.fill();
+
+    ctx.strokeStyle = theme.predatorMembraneStroke;
+    ctx.lineWidth = isChasing ? 1.8 : 1.35;
+    ctx.stroke();
+
+    // Glowing amber-red eye-spot nucleus shifted forward along heading
+    const nucX = pred.x + Math.cos(pred.heading) * (pred.radius * 0.24);
+    const nucY = pred.y + Math.sin(pred.heading) * (pred.radius * 0.24);
+    const nucR = pred.radius * 0.24;
+
+    const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.5);
+    nucGrad.addColorStop(0, theme.predatorNucleusCore);
+    nucGrad.addColorStop(0.5, theme.predatorNucleusGlow);
+    nucGrad.addColorStop(1, "rgba(255, 85, 55, 0)");
+
+    ctx.fillStyle = nucGrad;
+    ctx.beginPath();
+    ctx.arc(nucX, nucY, nucR * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawTrailingFlagella(ctx, player, theme) {
   const lengthScales = [1.0, 0.74, 1.18, 0.86, 0.65];
   const baseWidths = [1.55, 1.15, 1.70, 1.05, 0.92];
@@ -409,6 +490,7 @@ function drawPlayerCell(ctx, state, config) {
   const { player: pCfg, food: fCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
+  const hitFlash = player.hitFlash || 0;
 
   const activeCount = player.digesting.length + player.engulfing.length;
   if (activeCount < player.maxStomachs) {
@@ -492,7 +574,7 @@ function drawPlayerCell(ctx, state, config) {
     player.y,
     player.radius * 1.35
   );
-  grad.addColorStop(0, theme.cellCoreGlow);
+  grad.addColorStop(0, hitFlash > 0.1 ? `rgba(255, 110, 95, ${0.28 + hitFlash * 0.35})` : theme.cellCoreGlow);
   grad.addColorStop(1, theme.cellEdgeFill);
   ctx.fillStyle = grad;
   ctx.fill();
@@ -512,8 +594,8 @@ function drawPlayerCell(ctx, state, config) {
   }
 
   traceSmoothClosedLoop(ctx, pts);
-  ctx.strokeStyle = theme.cellMembraneStroke;
-  ctx.lineWidth = 1.35;
+  ctx.strokeStyle = hitFlash > 0.15 ? "rgba(255, 165, 145, 0.96)" : theme.cellMembraneStroke;
+  ctx.lineWidth = hitFlash > 0.15 ? 2.1 : 1.35;
   ctx.stroke();
 
   const innerPts = getInsetPoints(pts, 2.3);
@@ -601,8 +683,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.fill();
 }
 
-// Slice 1C: Subtle, non-intrusive dark-field microscope HUD
-function drawHUD(ctx, viewW, viewH, state, config) {
+function drawHUD(ctx, viewW, viewH, state) {
   const { player, camera } = state;
   const pad = Math.max(16, Math.min(26, viewW * 0.03));
 
@@ -610,7 +691,6 @@ function drawHUD(ctx, viewW, viewH, state, config) {
   ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textBaseline = "middle";
 
-  // 1. Top-left: Cell Diameter (µm) + Growth progress bar
   const diameterUm = Math.round(player.radius * 2);
   const barW = 104;
   const barH = 3.5;
@@ -618,16 +698,13 @@ function drawHUD(ctx, viewW, viewH, state, config) {
   ctx.fillStyle = "rgba(210, 238, 255, 0.72)";
   ctx.fillText(`CELL  ${diameterUm} µm`, pad, pad + 6);
 
-  // Subtle growth bar track
   const barY = pad + 18;
   ctx.fillStyle = "rgba(150, 200, 240, 0.18)";
   ctx.fillRect(pad, barY, barW, barH);
 
-  // Growth bar fill
   ctx.fillStyle = "rgba(165, 235, 250, 0.78)";
   ctx.fillRect(pad, barY, barW * player.growthProgress, barH);
 
-  // 2. Bottom-left: Vacuole / Stomach capacity pips
   const digestCount = player.digesting.length;
   const engulfCount = player.engulfing.length;
   const maxSlots = player.maxStomachs;
@@ -646,28 +723,24 @@ function drawHUD(ctx, viewW, viewH, state, config) {
     ctx.arc(px, pipY, pipR, 0, Math.PI * 2);
 
     if (i < digestCount) {
-      // Filled pip = actively digesting
       ctx.fillStyle = "rgba(245, 195, 95, 0.88)";
       ctx.fill();
       ctx.strokeStyle = "rgba(255, 232, 175, 0.90)";
       ctx.lineWidth = 1;
       ctx.stroke();
     } else if (i < activeTotal) {
-      // Softly glowing pip = currently engulfing
       ctx.fillStyle = "rgba(165, 235, 250, 0.55)";
       ctx.fill();
       ctx.strokeStyle = "rgba(215, 245, 255, 0.85)";
       ctx.lineWidth = 1;
       ctx.stroke();
     } else {
-      // Open ring = free stomach slot
       ctx.strokeStyle = "rgba(180, 225, 245, 0.38)";
       ctx.lineWidth = 1.1;
       ctx.stroke();
     }
   }
 
-  // 3. Bottom-right: Calibrated microscope optical scale bar (tracks zoom)
   const scaleUm = 100;
   const scalePx = scaleUm * camera.zoom;
   const sx = viewW - pad - scalePx;
@@ -692,7 +765,7 @@ function drawHUD(ctx, viewW, viewH, state, config) {
 }
 
 export function renderFrame(ctx, viewW, viewH, state, config) {
-  const { camera, layers, foods, time } = state;
+  const { camera, layers, foods, predators, time } = state;
   const { world, theme } = config;
 
   // 1. Deep indigo-black dark-field microscope background
@@ -724,7 +797,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
     }
   }
 
-  // 4. World-space camera transform for scale grid, Petri dish rim, food & player cell
+  // 4. World-space camera transform for scale grid, Petri dish rim, food, predators & player
   ctx.save();
   ctx.translate(viewW / 2, viewH / 2);
   ctx.scale(camera.zoom, camera.zoom);
@@ -745,6 +818,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.stroke();
 
   drawFoodMicrobes(ctx, foods, time, theme, camera.zoom);
+  drawPredators(ctx, predators, time, theme);
   drawPlayerCell(ctx, state, config);
 
   ctx.restore();
@@ -772,5 +846,5 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.fillRect(0, 0, viewW, viewH);
 
   // 7. Subtle dark-field microscope HUD
-  drawHUD(ctx, viewW, viewH, state, config);
+  drawHUD(ctx, viewW, viewH, state);
 }
