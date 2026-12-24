@@ -1,9 +1,9 @@
 /**
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
- *       enemy scaling, proportional chipping/edible threshold, enzyme
- *       swarm particles, smooth under-cell blur alpha, varied flagella,
- *       immune boost, and in-place phagocytosis.
+ *       enemy scaling, proportional chipping/edible threshold, elastic
+ *       cytoplasmic inertia, organic spring-driven engulfment, random
+ *       Brownian enzyme swarms, smooth under-cell blur alpha, and varied flagella.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
  *       zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
@@ -23,7 +23,6 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
   for (let i = 0; i < segments; i++) {
     nodes.push({ x: 0, y: i * 4.5 });
   }
-  // Deterministic per-flagellum variation (no flickering frame-to-frame)
   const lengthVars = [1.35, 1.75, 1.2, 1.6, 1.45];
   const widthVars = [1.45, 1.15, 1.75, 1.0, 1.3];
   const freqVars = [1.0, 0.78, 1.22, 0.88, 1.12];
@@ -40,15 +39,21 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
   };
 }
 
+// Create irregular, randomly wandering digestive enzymes (no circular electron orbits)
 function createEnzymes(count = 6) {
   const list = [];
   for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = 0.5 + Math.random() * 0.9;
     list.push({
-      angle: Math.random() * Math.PI * 2,
-      speed: (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 4.5),
-      orbitMult: 0.9 + Math.random() * 0.65,
-      size: 1.1 + Math.random() * 1.1,
+      ox: Math.cos(a) * d,   // Normalized offset from vacuole center
+      oy: Math.sin(a) * d,
+      vx: (Math.random() - 0.5) * 4,
+      vy: (Math.random() - 0.5) * 4,
+      size: 0.9 + Math.random() * 1.4,
       phase: Math.random() * Math.PI * 2,
+      jitterTimer: Math.random() * 0.4,
+      alpha: 0.55 + Math.random() * 0.45,
     });
   }
   return list;
@@ -98,7 +103,6 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     if (Math.hypot(x - playerX, y - playerY) >= minDist) break;
   }
 
-  // Dynamically scale enemy sizes relative to the player's current radius
   const largerChance = eCfg.largerSpawnChance ?? 0.56;
   let radius;
   if (Math.random() < largerChance) {
@@ -152,6 +156,7 @@ export function createInitialState(config) {
       phase: Math.random() * Math.PI * 2,
       speed: 0.5 + Math.random() * 1.1,
       unlockAt: i < 14 ? 0 : (i - 14) / 14,
+      slosh: 0.55 + Math.random() * 0.75, // Individual elastic inertia multiplier
     });
   }
 
@@ -165,6 +170,7 @@ export function createInitialState(config) {
       radius: 4.0 + Math.random() * 4.5,
       phase: Math.random() * Math.PI * 2,
       unlockAt: i < 4 ? 0 : (i - 4) / 4,
+      slosh: 0.65 + Math.random() * 0.5,
     });
   }
 
@@ -180,6 +186,7 @@ export function createInitialState(config) {
       rot: Math.random() * Math.PI * 2,
       phase: Math.random() * Math.PI * 2,
       unlockAt: 0.12 + i * 0.14,
+      slosh: 0.75 + Math.random() * 0.4,
     });
   }
 
@@ -236,6 +243,8 @@ export function createInitialState(config) {
       y: 0,
       vx: 0,
       vy: 0,
+      prevVx: 0,
+      prevVy: 0,
       heading: -Math.PI / 2,
       radius: player.baseRadius,
       targetRadius: player.baseRadius,
@@ -245,6 +254,11 @@ export function createInitialState(config) {
       hitCooldown: 0,
       immuneBoostTimer: 0,
       hitFlash: 0,
+      // Elastic internal cytoplasmic inertia (spring-damped offset from acceleration)
+      internalOffsetX: 0,
+      internalOffsetY: 0,
+      internalVelX: 0,
+      internalVelY: 0,
       granules,
       vacuoles,
       mitochondria,
@@ -278,6 +292,9 @@ export function updateSimulation(state, input, config, dt) {
   const p = state.player;
   const scope = state.microscope;
   state.time += dt;
+
+  p.prevVx = p.vx;
+  p.prevVy = p.vy;
 
   if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
   if (p.immuneBoostTimer > 0) p.immuneBoostTimer = Math.max(0, p.immuneBoostTimer - dt);
@@ -342,7 +359,33 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Discrete Microscope Step-Zoom (Zoom OUT on growth, Zoom IN on shrink)
+  // Elastic cytoplasmic inertia driven by player acceleration & sudden stops
+  const safeDt = Math.max(0.001, dt);
+  const ax = (p.vx - p.prevVx) / safeDt;
+  const ay = (p.vy - p.prevVy) / safeDt;
+
+  const inertiaForceX = -ax * 0.022;
+  const inertiaForceY = -ay * 0.022;
+  const internalSpring = 42;
+  const internalDamping = 6.2;
+
+  p.internalVelX += (inertiaForceX - p.internalOffsetX * internalSpring) * dt;
+  p.internalVelY += (inertiaForceY - p.internalOffsetY * internalSpring) * dt;
+  const iDamp = Math.max(0, 1 - internalDamping * dt);
+  p.internalVelX *= iDamp;
+  p.internalVelY *= iDamp;
+  p.internalOffsetX += p.internalVelX * dt;
+  p.internalOffsetY += p.internalVelY * dt;
+
+  // Clamp slosh so internals stay comfortably inside the membrane
+  const maxSlosh = p.radius * 0.22;
+  const sloshLen = Math.hypot(p.internalOffsetX, p.internalOffsetY);
+  if (sloshLen > maxSlosh && sloshLen > 0.0001) {
+    p.internalOffsetX = (p.internalOffsetX / sloshLen) * maxSlosh;
+    p.internalOffsetY = (p.internalOffsetY / sloshLen) * maxSlosh;
+  }
+
+  // Discrete Microscope Step-Zoom
   const zoomOutRadius = scope.tierBaseRadius * mCfg.zoomOutTriggerRatio;
   const zoomInRadius = scope.tierBaseRadius * mCfg.zoomInTriggerRatio;
   const stepsFromStart = scope.magIndex - mCfg.startMagIndex;
@@ -402,7 +445,6 @@ export function updateSimulation(state, input, config, dt) {
     const nx = dx / dist;
     const ny = dy / dist;
 
-    // Smooth 0..1 transition as an edible enemy crosses the player membrane
     if (e.state === "edible") {
       const band = Math.max(8, e.radius * 1.4);
       const raw = (p.radius + band * 0.5 - dist) / band;
@@ -515,20 +557,25 @@ export function updateSimulation(state, input, config, dt) {
       }
     }
 
-    // Absorb edible enemy proportionally right from its current position
+    // Organic spring-based engulfment for edible enemies (tracks actual 2D relative position)
     const activeCount = p.digesting.length + p.engulfing.length;
     if (e.state === "edible" && activeCount < p.maxStomachs) {
       if (dist <= p.radius + fCfg.grabRange + e.radius * 0.45) {
-        const angle = Math.atan2(e.y - p.y, e.x - p.x);
-        const startRelDist = dist / Math.max(p.radius, 1);
+        const rx = e.x - p.x;
+        const ry = e.y - p.y;
+        const angle = Math.atan2(ry, rx);
         p.engulfing.push({
           kind: "enemy",
           paletteIndex: e.paletteIndex,
+          rx,
+          ry,
+          rvx: e.vx - p.vx,
+          rvy: e.vy - p.vy,
           angle,
-          startDist: startRelDist,
-          dist: startRelDist,
+          dist: dist / Math.max(p.radius, 1),
           radius: Math.min(e.radius * 0.85, p.radius * 0.42),
           progress: 0,
+          swirlDir: Math.random() > 0.5 ? 1 : -1,
           phase: e.phase,
           volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95),
         });
@@ -537,7 +584,6 @@ export function updateSimulation(state, input, config, dt) {
       }
     }
 
-    // Smooth proportional chipping combat
     if (e.state !== "edible" && dist < p.radius + e.radius) {
       if (p.radius >= e.radius && e.chipCooldown <= 0) {
         const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14);
@@ -589,7 +635,6 @@ export function updateSimulation(state, input, config, dt) {
     const dy = f.y - p.y;
     const dist = Math.hypot(dx, dy);
 
-    // Smooth 0..1 transition as food crosses the player membrane
     const foodBand = Math.max(10, f.radius * 2.2);
     const rawUnder = (p.radius + foodBand * 0.5 - dist) / foodBand;
     f.underCellAlpha = Math.max(0, Math.min(1, rawUnder));
@@ -597,14 +642,17 @@ export function updateSimulation(state, input, config, dt) {
     const activeCount = p.digesting.length + p.engulfing.length;
     if (activeCount < p.maxStomachs && dist <= grabLimit + f.radius * 0.4) {
       const angle = Math.atan2(dy, dx);
-      const startRelDist = dist / Math.max(p.radius, 1);
       p.engulfing.push({
         kind: "food",
+        rx: dx,
+        ry: dy,
+        rvx: f.vx - p.vx,
+        rvy: f.vy - p.vy,
         angle,
-        startDist: startRelDist,
-        dist: startRelDist,
+        dist: dist / Math.max(p.radius, 1),
         radius: f.radius,
         progress: 0,
+        swirlDir: Math.random() > 0.5 ? 1 : -1,
         phase: f.phase,
         volume: Math.pow(f.radius * 1.45, 3) * (fCfg.volumeGainScale ?? 0.95),
       });
@@ -618,26 +666,53 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // Advance engulfment progress
+  // Fluid, organic engulfment with player-driven elastic inertia & gentle swirl
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
-    e.progress += dt / Math.max(0.55, fCfg.engulfDuration);
-    const t = Math.min(1, e.progress);
-    const glideT = t * t * (3 - 2 * t);
-    const targetDist = e.startDist < 0.52 ? e.startDist : 0.52;
-    e.dist = e.startDist + (targetDist - e.startDist) * glideT;
+    e.progress += dt / Math.max(0.65, fCfg.engulfDuration);
 
-    if (e.progress >= 1) {
+    // Pull smoothly toward a resting spot slightly offset inside the cell
+    const targetX = p.internalOffsetX * 0.65;
+    const targetY = p.internalOffsetY * 0.65;
+    const toX = targetX - e.rx;
+    const toY = targetY - e.ry;
+    const toDist = Math.hypot(toX, toY) || 1;
+
+    // Gentle tangential swirl makes absorption curve organically instead of straight lines
+    const perpX = (-toY / toDist) * e.swirlDir;
+    const perpY = (toX / toDist) * e.swirlDir;
+    const swirlStrength = (1 - Math.min(1, e.progress)) * 120;
+
+    // Spring pull + player acceleration inertia
+    const pull = 12 + e.progress * 26;
+    e.rvx += (toX * pull + perpX * swirlStrength - ax * 0.35) * dt;
+    e.rvy += (toY * pull + perpY * swirlStrength - ay * 0.35) * dt;
+
+    const eDamp = Math.max(0, 1 - 6.8 * dt);
+    e.rvx *= eDamp;
+    e.rvy *= eDamp;
+    e.rx += e.rvx * dt;
+    e.ry += e.rvy * dt;
+
+    e.angle = Math.atan2(e.ry, e.rx);
+    e.dist = Math.hypot(e.rx, e.ry) / Math.max(p.radius, 1);
+
+    if (e.progress >= 1 || Math.hypot(e.rx, e.ry) < p.radius * 0.45) {
       p.digesting.push({
         kind: e.kind || "food",
         paletteIndex: e.paletteIndex ?? 0,
+        rx: e.rx,
+        ry: e.ry,
+        rvx: e.rvx * 0.4,
+        rvy: e.rvy * 0.4,
         angle: e.angle,
-        dist: targetDist,
+        dist: e.dist,
         initialRadius: e.radius,
         radius: e.radius,
         progress: 0,
         phase: e.phase,
         volume: e.volume,
+        driftSeed: Math.random() * Math.PI * 2,
         enzymes: createEnzymes(e.kind === "enemy" ? 9 : 5),
       });
 
@@ -653,19 +728,62 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Volume-based digestion: r_new = cbrt(r_old^3 + dV)
+  // Volume-based digestion with elastic internal inertia & random Brownian enzymes
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
     v.progress += dt / fCfg.digestDuration;
 
-    v.dist = Math.max(0.18, v.dist - dt * 0.08);
-    v.angle += dt * 0.35;
+    // Gentle wandering target inside the cytoplasm + player elastic slosh
+    const driftAngle = v.driftSeed + state.time * 0.35;
+    const targetR = p.radius * Math.max(0.18, 0.42 * (1 - v.progress * 0.4));
+    const targetX = p.internalOffsetX * 0.85 + Math.cos(driftAngle) * targetR;
+    const targetY = p.internalOffsetY * 0.85 + Math.sin(driftAngle) * targetR;
+
+    v.rvx += ((targetX - v.rx) * 14 - ax * 0.18) * dt;
+    v.rvy += ((targetY - v.ry) * 14 - ay * 0.18) * dt;
+    const vDamp = Math.max(0, 1 - 5.2 * dt);
+    v.rvx *= vDamp;
+    v.rvy *= vDamp;
+    v.rx += v.rvx * dt;
+    v.ry += v.rvy * dt;
+
+    // Keep vacuole softly inside the cell wall
+    const vLen = Math.hypot(v.rx, v.ry);
+    const maxVR = p.radius * 0.72;
+    if (vLen > maxVR && vLen > 0.0001) {
+      v.rx = (v.rx / vLen) * maxVR;
+      v.ry = (v.ry / vLen) * maxVR;
+    }
+
     v.radius = v.initialRadius * Math.max(0, 1 - v.progress * 0.85);
 
+    // Random Brownian wandering for enzymes (no electron orbits)
     if (v.enzymes) {
       for (const ez of v.enzymes) {
-        ez.angle += ez.speed * dt;
+        ez.jitterTimer -= dt;
+        if (ez.jitterTimer <= 0) {
+          ez.jitterTimer = 0.08 + Math.random() * 0.22;
+          const kickA = Math.random() * Math.PI * 2;
+          const kickS = 2.0 + Math.random() * 3.5;
+          ez.vx += Math.cos(kickA) * kickS;
+          ez.vy += Math.sin(kickA) * kickS;
+        }
+        // Softly tether enzymes inside a loose cloud around the prey
+        ez.vx += -ez.ox * 5.5 * dt;
+        ez.vy += -ez.oy * 5.5 * dt;
+        const ezDamp = Math.max(0, 1 - 3.6 * dt);
+        ez.vx *= ezDamp;
+        ez.vy *= ezDamp;
+        ez.ox += ez.vx * dt;
+        ez.oy += ez.vy * dt;
+
+        // Keep them from flying way off screen
+        const ezDist = Math.hypot(ez.ox, ez.oy);
+        if (ezDist > 1.8) {
+          ez.ox = (ez.ox / ezDist) * 1.8;
+          ez.oy = (ez.oy / ezDist) * 1.8;
+        }
       }
     }
 
@@ -714,7 +832,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // Physics-driven flexible player flagella chains (varied lengths & beat rhythms)
+  // Physics-driven flexible player flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
