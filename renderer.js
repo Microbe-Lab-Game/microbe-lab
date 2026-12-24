@@ -2,8 +2,9 @@
  * renderer.js
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab.
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
- *       food microbes (blurred when underneath a full cell), matching-aesthetic
- *       enemy cells (also blurred when edible & underneath), player cell with
+ *       food microbes & weakened enemies with smooth membrane-crossing blur,
+ *       matching-aesthetic enemy cells, player cell with varied tapering
+ *       flagella, distinct digesting vacuoles with swarming enzymes,
  *       immune boost halo, and microscope magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
@@ -100,15 +101,15 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   ctx.globalAlpha = 1;
 }
 
-function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom, blurred = false) {
+function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom, blurAmount = 0) {
   const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
   // Prevent food from becoming invisible sub-pixel specks when zoomed out
   const r = Math.max(radius * pulse, 3.0 / Math.max(0.25, zoom));
 
   ctx.save();
-  if (blurred) {
-    ctx.globalAlpha = 0.45;
-    if ("filter" in ctx) ctx.filter = "blur(2.5px)";
+  if (blurAmount > 0.01) {
+    ctx.globalAlpha = 1 - blurAmount * 0.58;
+    if ("filter" in ctx) ctx.filter = `blur(${(blurAmount * 3.0).toFixed(2)}px)`;
   }
 
   const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * 2.1);
@@ -140,20 +141,21 @@ function drawTrailingFlagella(ctx, flagella, strokeColor) {
   ctx.lineJoin = "round";
 
   for (let f = 0; f < flagella.length; f++) {
-    const nodes = flagella[f].nodes;
+    const flag = flagella[f];
+    const nodes = flag.nodes;
     if (nodes.length < 3) continue;
 
-    ctx.lineWidth = 0.9 + (f % 3) * 0.3;
-    ctx.beginPath();
-    ctx.moveTo(nodes[0].x, nodes[0].y);
-    for (let i = 1; i < nodes.length - 1; i++) {
-      const midX = (nodes[i].x + nodes[i + 1].x) / 2;
-      const midY = (nodes[i].y + nodes[i + 1].y) / 2;
-      ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, midX, midY);
+    const baseW = flag.baseWidth ?? (1.0 + (f % 3) * 0.3);
+    const total = nodes.length - 1;
+
+    for (let i = 0; i < total; i++) {
+      const t = i / total;
+      ctx.lineWidth = Math.max(0.35, baseW * (1 - t * 0.72));
+      ctx.beginPath();
+      ctx.moveTo(nodes[i].x, nodes[i].y);
+      ctx.lineTo(nodes[i + 1].x, nodes[i + 1].y);
+      ctx.stroke();
     }
-    const last = nodes[nodes.length - 1];
-    ctx.lineTo(last.x, last.y);
-    ctx.stroke();
   }
 }
 
@@ -163,10 +165,11 @@ function drawEnemyCell(ctx, e, time, theme) {
   const pts = [];
   const count = 24;
 
+  const blurAmount = e.underCellAlpha ?? 0;
   ctx.save();
-  if (e.underCell) {
-    ctx.globalAlpha = 0.45;
-    if ("filter" in ctx) ctx.filter = "blur(2.5px)";
+  if (blurAmount > 0.01) {
+    ctx.globalAlpha = 1 - blurAmount * 0.58;
+    if ("filter" in ctx) ctx.filter = `blur(${(blurAmount * 3.0).toFixed(2)}px)`;
   }
 
   for (let i = 0; i < count; i++) {
@@ -269,7 +272,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Trailing flagella
+  // Trailing varied flagella
   drawTrailingFlagella(ctx, player.flagella, theme.cellCiliaStroke);
 
   // Outer cilia fringe
@@ -306,12 +309,12 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Food being engulfed
+  // Food / weakened enemies being engulfed
   for (const e of player.engulfing) {
     const dist = e.dist * player.radius;
     const ex = player.x + Math.cos(e.angle) * dist;
     const ey = player.y + Math.sin(e.angle) * dist;
-    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom);
+    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom, 0);
   }
 
   // Cytoplasm fill
@@ -357,7 +360,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-    // Digesting vacuoles (enemies stay visually distinct + swarming enzymes)
+  // Digesting vacuoles (enemies stay visually distinct + swarming enzymes)
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
     const dist = d.dist * player.radius;
@@ -412,7 +415,6 @@ function drawPlayerCell(ctx, state, config) {
 
     ctx.restore();
   }
-
 
   // Cytoplasmic granules
   ctx.fillStyle = theme.granuleColor;
@@ -539,7 +541,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
 
   // Food, enemies, and player
   for (const f of foods) {
-    drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme, camera.zoom, f.underCell);
+    drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme, camera.zoom, f.underCellAlpha ?? 0);
   }
   for (const e of enemies) {
     drawEnemyCell(ctx, e, time, theme);
