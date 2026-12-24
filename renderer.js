@@ -4,10 +4,18 @@
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       food microbes & weakened enemies with smooth membrane-crossing blur,
  *       matching-aesthetic enemy cells WITH independently sloshing internals,
- *       player cell with varied tapering flagella & independent organelles,
- *       random Brownian enzyme clouds, immune boost halo, and magnification HUD.
+ *       player cell with a smooth U-shaped phagocytic cup (inspired by real
+ *       white-blood-cell phagocytosis), varied tapering flagella, independent
+ *       organelles, random Brownian enzyme clouds, immune boost halo, and
+ *       microscope magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 function getBaseMembranePoint(player, pCfg, theta) {
   const count = pCfg.membranePoints;
@@ -40,27 +48,120 @@ function getBaseMembranePoint(player, pCfg, theta) {
   };
 }
 
+// Smooth, continuous double-walled membrane loop featuring a rounded
+// U-shaped phagocytic cup that flows around food/enemies and pinches shut.
 function getMembranePoints(player, pCfg) {
+  const drawCount = 68;
   const pts = [];
-  for (let i = 0; i < pCfg.membranePoints; i++) {
-    const theta = (i / pCfg.membranePoints) * Math.PI * 2;
-    pts.push(getBaseMembranePoint(player, pCfg, theta));
+
+  for (let i = 0; i < drawCount; i++) {
+    const theta = (i / drawCount) * Math.PI * 2;
+    const base = getBaseMembranePoint(player, pCfg, theta);
+
+    let px = base.x;
+    let py = base.y;
+
+    for (const e of player.engulfing) {
+      const p = Math.min(1, Math.max(0, e.progress));
+      // Relax the cup smoothly back to a circle as the vacuole finishes sealing
+      if (p >= 0.96) continue;
+
+      const rx = e.rx ?? Math.cos(e.angle) * e.dist * player.radius;
+      const ry = e.ry ?? Math.sin(e.angle) * e.dist * player.radius;
+      const cupAngle = Math.atan2(ry, rx);
+
+      const ad = wrapAngle(theta - cupAngle);
+      const absAd = Math.abs(ad);
+      const wedgeWidth = 0.72;
+      if (absAd >= wedgeWidth) continue;
+
+      const u = ad / wedgeWidth; // -1 (left arm) .. 0 (bay back) .. +1 (right arm)
+      const cosE = Math.cos(cupAngle);
+      const sinE = Math.sin(cupAngle);
+      const perpX = -sinE;
+      const perpY = cosE;
+
+      // Smooth rise -> hold wrap -> pinch close -> relax back into circle
+      const openEnv = Math.sin((p / 0.96) * Math.PI);
+      const smoothEnv = openEnv * openEnv;
+
+      // As p goes 0 -> 0.75, the two rounded arms curl inward to seal the mouth
+      const wrapT = Math.min(1, Math.max(0, (p - 0.15) / 0.60));
+      const smoothWrap = wrapT * wrapT * (3 - 2 * wrapT);
+
+      const foodX = player.x + rx;
+      const foodY = player.y + ry;
+      const foodDist = Math.hypot(rx, ry);
+
+      // Radius of the inner U-shaped bay hugging the prey
+      const bayR = Math.max(e.radius + 5.0, player.radius * 0.22);
+
+      // Center of the bay sits around the prey when reaching, then pulls inward
+      const cupCenterDist = Math.max(
+        player.radius * 0.66,
+        Math.min(player.radius * 1.12, foodDist)
+      );
+      const cx = player.x + cosE * cupCenterDist;
+      const cy = player.y + sinE * cupCenterDist;
+
+      // Build a continuous rounded C/U curve around the prey:
+      // u = 0 sits at the back of the bay; u = +/-1 sweep around the outer flanks
+      // and curve toward each other at the front as smoothWrap approaches 1.
+      const sweepMax = Math.PI * (0.58 + 0.36 * smoothWrap);
+      const localAngle = u * sweepMax;
+
+      // Radial thickness of the curving cup arms
+      const armOffset = bayR * (0.92 + 0.12 * smoothEnv);
+      const tx =
+        cx - cosE * Math.cos(localAngle) * armOffset +
+        perpX * Math.sin(localAngle) * armOffset;
+      const ty =
+        cy - sinE * Math.cos(localAngle) * armOffset +
+        perpY * Math.sin(localAngle) * armOffset;
+
+      // Smoothly blend the cup edges back into the main circular membrane
+      const edgeFade = Math.cos(u * (Math.PI / 2));
+      const blend = edgeFade * edgeFade * smoothEnv;
+
+      // Nudge slightly toward the actual prey center so the cup tracks inertia
+      const trackX = tx + (foodX - cx) * 0.35 * smoothEnv;
+      const trackY = ty + (foodY - cy) * 0.35 * smoothEnv;
+
+      px = px + (trackX - px) * blend;
+      py = py + (trackY - py) * blend;
+    }
+
+    pts.push({ x: px, y: py });
   }
+
   return pts;
 }
 
-function getInsetPoints(pts, centerX, centerY, insetPx) {
-  return pts.map((pt) => {
-    const dx = pt.x - centerX;
-    const dy = pt.y - centerY;
-    const len = Math.hypot(dx, dy) || 1;
-    const newLen = Math.max(2, len - insetPx);
-    const scale = newLen / len;
-    return {
-      x: centerX + dx * scale,
-      y: centerY + dy * scale,
-    };
-  });
+// Normal-based inset keeps the double-walled membrane smooth and parallel
+// even around the curved arms of the phagocytic cup.
+function getInsetPoints(pts, insetPx) {
+  const len = pts.length;
+  const inner = [];
+
+  for (let i = 0; i < len; i++) {
+    const prev = pts[(i - 1 + len) % len];
+    const curr = pts[i];
+    const next = pts[(i + 1) % len];
+
+    const tx = next.x - prev.x;
+    const ty = next.y - prev.y;
+    const tLen = Math.hypot(tx, ty) || 1;
+
+    const nx = ty / tLen;
+    const ny = -tx / tLen;
+
+    inner.push({
+      x: curr.x + nx * insetPx,
+      y: curr.y + ny * insetPx,
+    });
+  }
+
+  return inner;
 }
 
 function traceSmoothClosedLoop(ctx, pts) {
@@ -208,7 +309,7 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  const innerPts = getInsetPoints(pts, e.x, e.y, 2.0);
+  const innerPts = getInsetPoints(pts, 2.0);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
   ctx.globalAlpha = 0.5;
@@ -217,7 +318,6 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.stroke();
   ctx.restore();
 
-  // Enemy internal vacuoles (independent ox/oy inertia)
   if (e.vacuoles) {
     ctx.save();
     ctx.strokeStyle = pal.ciliaStroke;
@@ -238,7 +338,6 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  // Enemy internal granules (independent ox/oy inertia)
   if (e.granules) {
     ctx.save();
     ctx.fillStyle = pal.membraneStroke;
@@ -259,7 +358,6 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  // Enemy nucleus (independent ox/oy inertia)
   const nucOffX = e.nucleus ? e.nucleus.ox : 0;
   const nucOffY = e.nucleus ? e.nucleus.oy : 0;
   const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
@@ -345,9 +443,11 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
+  // Prey sitting inside the U-shaped phagocytic cup, plus emerging vacuole ring
   for (const e of player.engulfing) {
     const ex = player.x + (e.rx ?? Math.cos(e.angle) * e.dist * player.radius);
     const ey = player.y + (e.ry ?? Math.sin(e.angle) * e.dist * player.radius);
+
     if (e.kind === "enemy") {
       const pal = theme.enemyPalettes[(e.paletteIndex ?? 0) % theme.enemyPalettes.length];
       ctx.save();
@@ -365,6 +465,18 @@ function drawPlayerCell(ctx, state, config) {
       ctx.restore();
     } else {
       drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom, 0);
+    }
+
+    if (e.progress > 0.62) {
+      const vacT = Math.min(1, (e.progress - 0.62) / 0.35);
+      ctx.save();
+      ctx.globalAlpha = vacT * 0.85;
+      ctx.strokeStyle = theme.digestVacuoleRing;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, e.radius + 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -387,7 +499,8 @@ function drawPlayerCell(ctx, state, config) {
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
+  // Normal-based inset keeps the double wall smooth along the curved cup arms
+  const innerPts = getInsetPoints(pts, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
   ctx.globalAlpha = 0.55;
