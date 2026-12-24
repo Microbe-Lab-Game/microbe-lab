@@ -5,7 +5,7 @@
  * HOW:  Exported as a plain JavaScript object (`CONFIG`) imported by the
  *       simulation and renderer.
  * WHY:  Keeping numbers and colors out of the game logic lets us balance
- *       gameplay or wire up permanent upgrades in one place.
+ *       gameplay or swap entire "microscope" aesthetics in one place.
  */
 
 export const CONFIG = {
@@ -44,67 +44,73 @@ export const CONFIG = {
     minRadius: 5,          // Smallest nutrient speck
     maxRadius: 10.5,       // Largest nutrient speck
     driftSpeed: 18,        // Gentle ambient swimming/drift speed
-    grabRange: 28,         // Extra distance beyond membrane where cell can reach out (upgradeable)
-    engulfDuration: 0.65,  // Seconds it takes the pseudopod to wrap and pull food inside
+    grabRange: 28,         // Extra distance beyond membrane where cell can reach out
+    engulfDuration: 0.78,  // Seconds it takes the membrane to envelop and draw food in
     digestDuration: 4.5,   // Seconds it takes an engulfed vacuole to dissolve
-    baseStomachs: 1,       // Starting stomach capacity (upgradeable with +1)
+    baseStomachs: 1,       // Starting stomach capacity
     zoomStepPerStomach: 0.10, // Gain +1 stomach for every 0.10 zoom-out milestone
     growthPerMass: 0.085,  // How much radius is gained per unit of digested biomass
   },
 
-  // 3-layer parallax ambient debris for microscope depth-of-field
+  // 3-layer parallax ambient debris for dark-field depth-of-field
   parallaxLayers: [
     {
       name: "deep_background",
-      depth: 0.4,
-      count: 90,
-      minRadius: 1.5,
-      maxRadius: 4.5,
-      color: "rgba(180, 155, 110, 0.14)",
-      driftSpeed: 6,
+      depth: 0.38,
+      count: 85,
+      minRadius: 2.2,
+      maxRadius: 6.5,
+      color: "rgba(95, 130, 175, 0.14)",
+      driftSpeed: 5,
     },
     {
       name: "focal_plane",
       depth: 1.0,
-      count: 110,
+      count: 115,
       minRadius: 1.0,
-      maxRadius: 3.2,
-      color: "rgba(210, 240, 230, 0.28)",
-      driftSpeed: 12,
+      maxRadius: 3.0,
+      color: "rgba(215, 238, 255, 0.26)",
+      driftSpeed: 11,
     },
     {
       name: "foreground_bokeh",
-      depth: 1.35,
-      count: 35,
-      minRadius: 3.5,
-      maxRadius: 9.0,
-      color: "rgba(160, 220, 210, 0.09)",
-      driftSpeed: 18,
+      depth: 1.38,
+      count: 34,
+      minRadius: 5.0,
+      maxRadius: 13.0,
+      color: "rgba(130, 190, 220, 0.08)",
+      driftSpeed: 16,
     },
   ],
 
-  // Swappable visual theme (default: Dark-Field Amber/Teal Agar)
+  // Swappable visual theme: Dark-Field Pond Water (Indigo-Black + Rim Light)
   theme: {
-    backgroundInner: "#18140d",
-    backgroundOuter: "#050707",
-    eyepieceVignette: "rgba(0, 0, 0, 0.72)",
-    dishRimStroke: "rgba(170, 220, 210, 0.32)",
-    dishRimGlow: "rgba(120, 200, 185, 0.12)",
+    backgroundInner: "#0b1322",
+    backgroundOuter: "#020408",
+    eyepieceVignette: "rgba(1, 2, 5, 0.78)",
+    dishRimStroke: "rgba(165, 215, 250, 0.30)",
+    dishRimGlow: "rgba(85, 150, 210, 0.14)",
 
-    // Player protozoan cell palette
-    cellCoreGlow: "rgba(175, 245, 235, 0.26)",
-    cellEdgeFill: "rgba(110, 195, 185, 0.10)",
-    cellMembraneStroke: "rgba(205, 255, 245, 0.80)",
-    cellCiliaStroke: "rgba(195, 245, 235, 0.28)",
-    nucleusGlow: "rgba(210, 255, 240, 0.88)",
-    nucleusCore: "rgba(255, 250, 220, 0.95)",
-    granuleColor: "rgba(220, 245, 230, 0.45)",
-    vacuoleStroke: "rgba(190, 245, 235, 0.32)",
+    // Player cell palette (translucent blue-teal with crisp bright dark-field rim)
+    cellCoreGlow: "rgba(125, 220, 225, 0.24)",
+    cellEdgeFill: "rgba(45, 115, 145, 0.16)",
+    cellMembraneStroke: "rgba(225, 248, 255, 0.88)",
+    cellCiliaStroke: "rgba(205, 235, 255, 0.30)",
+    nucleusGlow: "rgba(170, 238, 255, 0.82)",
+    nucleusCore: "rgba(245, 252, 255, 0.96)",
+    granuleColor: "rgba(200, 235, 250, 0.45)",
+    vacuoleStroke: "rgba(180, 230, 250, 0.34)",
 
-    // Food microbes & digesting food vacuoles
-    foodCore: "rgba(255, 230, 150, 0.92)",
-    foodGlow: "rgba(235, 175, 80, 0.32)",
-    foodStroke: "rgba(255, 215, 120, 0.65)",
-    digestVacuoleRing: "rgba(255, 215, 130, 0.48)",
+    // Varied organic food & ingested vacuole hues (amber, algae green, crimson)
+    foodCore: "rgba(255, 224, 142, 0.94)",
+    foodGlow: "rgba(228, 165, 72, 0.30)",
+    foodStroke: "rgba(255, 238, 180, 0.65)",
+    digestVacuoleRing: "rgba(230, 240, 255, 0.44)",
+    digestHues: [
+      "rgba(245, 195, 95, 0.92)",  // Golden diatom
+      "rgba(135, 215, 125, 0.90)", // Symbiotic algae green
+      "rgba(225, 125, 105, 0.90)", // Ochre/crimson particle
+      "rgba(190, 215, 105, 0.90)", // Olive spore
+    ],
   },
 };
