@@ -1,14 +1,10 @@
 /**
  * simulation.js
- * WHAT: Pure physics, world state, and update loop for Microbe Lab (Slice 2).
- * HOW:  Updates player position, velocity, spring-damped soft-body membrane,
- *       progressive flagella chains (growing from 2 -> 5 with cell size),
- *       organelles (mitochondria, vacuoles, granules), drifting food microbes
- *       with zoom-compensated spawning, grab-range phagocytosis, stomach limits,
- *       incremental growth, patrolling/chasing macro-predators with knockback
- *       and invulnerability cooldown, camera zoom-out, and parallax debris.
- * WHY:  Keeping ZERO `document`, `window`, or `canvas` references here makes
- *       the core simulation completely portable, predictable, and easy to test.
+ * WHAT: Pure physics, microscope step-zoom, chipping combat, immune boost,
+ *       phagocytosis, digestion, and enemy cell AI for Microbe Lab.
+ * HOW:  Updates player, enemies, food, camera, and magnification tier with
+ *       zero DOM or Canvas references.
+ * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
  */
 
 function randomPointInCircle(maxRadius) {
@@ -25,10 +21,7 @@ function createFlagellum(anchorOffset, segments = 12) {
   for (let i = 0; i < segments; i++) {
     nodes.push({ x: 0, y: i * 4 });
   }
-  return {
-    anchorOffset,
-    nodes,
-  };
+  return { anchorOffset, nodes };
 }
 
 function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, playerY = 0, zoom = 1.0) {
@@ -43,10 +36,10 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
     if (Math.hypot(x - playerX, y - playerY) >= minDistFromPlayer) break;
   }
 
-  const zoomScale = 1 / Math.max(0.65, zoom);
+  const zoomScale = 1 / Math.max(0.45, zoom);
   const baseRadius =
     foodCfg.minRadius + Math.random() * (foodCfg.maxRadius - foodCfg.minRadius);
-  const radius = baseRadius * (0.7 + 0.3 * zoomScale);
+  const radius = baseRadius * (0.65 + 0.35 * zoomScale);
 
   const driftAngle = Math.random() * Math.PI * 2;
   const speed = foodCfg.driftSpeed * (0.45 + Math.random() * 0.75);
@@ -62,35 +55,36 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
   };
 }
 
-function createPredator(world, predCfg, minDistFromPlayer = 420, playerX = 0, playerY = 0) {
+function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, minDist = 260) {
   let x = 0;
   let y = 0;
-  const maxR = world.radius - predCfg.maxRadius - 90;
+  const maxR = world.radius - eCfg.maxRadius - 80;
 
-  for (let tries = 0; tries < 16; tries++) {
+  for (let tries = 0; tries < 14; tries++) {
     const p = randomPointInCircle(maxR);
     x = p.x;
     y = p.y;
-    if (Math.hypot(x - playerX, y - playerY) >= minDistFromPlayer) break;
+    if (Math.hypot(x - playerX, y - playerY) >= minDist) break;
   }
 
-  const radius =
-    predCfg.minRadius + Math.random() * (predCfg.maxRadius - predCfg.minRadius);
-  const heading = Math.random() * Math.PI * 2;
-  const speed = predCfg.patrolSpeed * (0.75 + Math.random() * 0.5);
+  const radius = eCfg.minRadius + Math.random() * (eCfg.maxRadius - eCfg.minRadius);
+  const angle = Math.random() * Math.PI * 2;
 
   return {
     x,
     y,
-    vx: Math.cos(heading) * speed,
-    vy: Math.sin(heading) * speed,
-    heading,
+    vx: Math.cos(angle) * eCfg.patrolSpeed * 0.6,
+    vy: Math.sin(angle) * eCfg.patrolSpeed * 0.6,
+    heading: angle,
     radius,
+    paletteIndex: Math.floor(Math.random() * paletteCount),
+    state: "patrol", // "patrol" | "chase" | "flee" | "edible"
+    turnTimer: 1.5 + Math.random() * 2.5,
+    patrolAngle: angle,
+    chipCooldown: 0,
+    hitFlash: 0,
     phase: Math.random() * Math.PI * 2,
-    state: "patrol", // "patrol" | "chase"
-    wanderTimer: 1.5 + Math.random() * 2.5,
-    wanderAngle: heading,
-    spikeCount: 9 + Math.floor(Math.random() * 4),
+    flagella: [createFlagellum(-0.22, 10), createFlagellum(0.22, 10)],
   };
 }
 
@@ -101,14 +95,7 @@ function wrapAngle(a) {
 }
 
 export function createInitialState(config) {
-  const {
-    world,
-    player,
-    food: foodCfg,
-    predators: predCfg,
-    parallaxLayers,
-    camera,
-  } = config;
+  const { world, player, food: fCfg, enemies: eCfg, parallaxLayers, camera, microscope: mCfg, theme } = config;
 
   const granules = [];
   for (let i = 0; i < 28; i++) {
@@ -154,15 +141,14 @@ export function createInitialState(config) {
   }
 
   const foods = [];
-  for (let i = 0; i < foodCfg.count; i++) {
-    foods.push(createFoodMicrobe(world, foodCfg, player.baseRadius * 2.4, 0, 0, camera.baseZoom));
+  for (let i = 0; i < fCfg.count; i++) {
+    foods.push(createFoodMicrobe(world, fCfg, player.baseRadius * 2.4, 0, 0, camera.baseZoom));
   }
 
-  const predators = [];
-  if (predCfg) {
-    for (let i = 0; i < predCfg.count; i++) {
-      predators.push(createPredator(world, predCfg, 460, 0, 0));
-    }
+  const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
+  const enemies = [];
+  for (let i = 0; i < eCfg.count; i++) {
+    enemies.push(createEnemyCell(world, eCfg, paletteCount, 0, 0, 260));
   }
 
   const layers = parallaxLayers.map((layer) => {
@@ -188,8 +174,20 @@ export function createInitialState(config) {
     };
   });
 
+  const startMagIndex = Math.max(
+    0,
+    Math.min(mCfg.magnifications.length - 1, mCfg.startMagIndex)
+  );
+
   return {
     time: 0,
+    microscope: {
+      magIndex: startMagIndex,
+      magnification: mCfg.magnifications[startMagIndex],
+      tierBaseRadius: player.baseRadius,
+      targetZoom: camera.baseZoom,
+      transitionPulse: 0, // Visual feedback pulse when stepping magnification
+    },
     player: {
       x: 0,
       y: 0,
@@ -200,9 +198,10 @@ export function createInitialState(config) {
       targetRadius: player.baseRadius,
       growthProgress: 0,
       speedRatio: 0,
-      maxStomachs: foodCfg.baseStomachs,
-      hitCooldown: 0, // Invulnerability timer after predator collision
-      hitFlash: 0,    // Visual flash intensity (0..1)
+      maxStomachs: fCfg.baseStomachs,
+      hitCooldown: 0,
+      immuneBoostTimer: 0,
+      hitFlash: 0,
       granules,
       vacuoles,
       mitochondria,
@@ -213,7 +212,7 @@ export function createInitialState(config) {
       flagella: [createFlagellum(-0.22, 12), createFlagellum(0.22, 12)],
     },
     foods,
-    predators,
+    enemies,
     camera: {
       x: 0,
       y: 0,
@@ -228,20 +227,28 @@ export function updateSimulation(state, input, config, dt) {
     world,
     player: pCfg,
     food: fCfg,
-    predators: predCfg,
+    enemies: eCfg,
     camera: cCfg,
+    microscope: mCfg,
+    theme,
   } = config;
   const p = state.player;
+  const scope = state.microscope;
   state.time += dt;
 
-  // Decay hit cooldown & flash
+  // Decay timers
   if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+  if (p.immuneBoostTimer > 0) p.immuneBoostTimer = Math.max(0, p.immuneBoostTimer - dt);
   if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 3.0);
+  if (scope.transitionPulse > 0) scope.transitionPulse = Math.max(0, scope.transitionPulse - dt * 1.8);
 
-  // 1. Steering thrust from floating-origin touch/mouse input
+  // Immune boost gives a temporary speed/thrust multiplier for retreat
+  const boostMult = p.immuneBoostTimer > 0 ? pCfg.immuneBoostMultiplier : 1.0;
+
+  // 1. Steering thrust
   if (input.active) {
-    p.vx += input.dirX * pCfg.acceleration * dt;
-    p.vy += input.dirY * pCfg.acceleration * dt;
+    p.vx += input.dirX * pCfg.acceleration * boostMult * dt;
+    p.vy += input.dirY * pCfg.acceleration * boostMult * dt;
   }
 
   // 2. Fluid agar drag
@@ -250,14 +257,15 @@ export function updateSimulation(state, input, config, dt) {
   p.vy *= dragFactor;
 
   // 3. Clamp speed and compute speedRatio (0..1)
+  const effectiveMaxSpeed = pCfg.maxSpeed * boostMult;
   let speed = Math.hypot(p.vx, p.vy);
-  if (speed > pCfg.maxSpeed) {
-    const scale = pCfg.maxSpeed / speed;
+  if (speed > effectiveMaxSpeed) {
+    const scale = effectiveMaxSpeed / speed;
     p.vx *= scale;
     p.vy *= scale;
-    speed = pCfg.maxSpeed;
+    speed = effectiveMaxSpeed;
   }
-  p.speedRatio = speed / pCfg.maxSpeed;
+  p.speedRatio = Math.min(1, speed / pCfg.maxSpeed);
 
   if (speed > 8) {
     const targetHeading = Math.atan2(p.vy, p.vx);
@@ -265,7 +273,7 @@ export function updateSimulation(state, input, config, dt) {
     p.heading += diff * Math.min(1, dt * 8.5);
   }
 
-  // 4. Integrate position
+  // 4. Integrate player position
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
@@ -298,18 +306,38 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 6. Compute stomach capacity & growth progress (0..1)
-  const zoomLost = Math.max(0, cCfg.baseZoom - state.camera.zoom);
-  const bonusStomachs = Math.floor(zoomLost / fCfg.zoomStepPerStomach);
-  p.maxStomachs = fCfg.baseStomachs + bonusStomachs;
+  // 6. Discrete Microscope Step-Zoom (Zoom OUT on growth, Zoom IN on shrink)
+  const zoomOutRadius = scope.tierBaseRadius * mCfg.zoomOutTriggerRatio;
+  const zoomInRadius = scope.tierBaseRadius * mCfg.zoomInTriggerRatio;
+  const stepsFromStart = scope.magIndex - mCfg.startMagIndex;
 
+  if (p.radius >= zoomOutRadius && scope.magIndex < mCfg.maxZoomOutIndex) {
+    scope.magIndex += 1;
+    scope.magnification = mCfg.magnifications[scope.magIndex];
+    scope.tierBaseRadius = p.radius;
+    scope.targetZoom =
+      cCfg.baseZoom * Math.pow(mCfg.zoomRatioPerStep, scope.magIndex - mCfg.startMagIndex);
+    scope.transitionPulse = 1.0;
+  } else if (p.radius <= zoomInRadius && scope.magIndex > mCfg.startMagIndex) {
+    scope.magIndex -= 1;
+    scope.magnification = mCfg.magnifications[scope.magIndex];
+    scope.tierBaseRadius = scope.tierBaseRadius / mCfg.zoomOutTriggerRatio;
+    scope.targetZoom =
+      cCfg.baseZoom * Math.pow(mCfg.zoomRatioPerStep, scope.magIndex - mCfg.startMagIndex);
+    scope.transitionPulse = 1.0;
+  }
+
+  // Stomach capacity strictly tied to magnification tier steps
+  p.maxStomachs = Math.max(1, fCfg.baseStomachs + Math.max(0, stepsFromStart));
+
+  // Progress toward next magnification zoom-out trigger (0..1)
   p.growthProgress = Math.min(
     1,
-    Math.max(0, (p.radius - pCfg.baseRadius) / (pCfg.maxRadius - pCfg.baseRadius))
+    Math.max(0, (p.radius - scope.tierBaseRadius) / (zoomOutRadius - scope.tierBaseRadius))
   );
 
-  // Unlock additional trailing flagella as the cell grows
-  const desiredFlagella = Math.min(5, 2 + Math.floor(p.growthProgress * 3.4));
+  // Unlock additional trailing flagella as player climbs tiers
+  const desiredFlagella = Math.min(5, 2 + Math.max(0, stepsFromStart));
   while (p.flagella.length < desiredFlagella) {
     const idx = p.flagella.length;
     const spread = idx === 2 ? 0 : idx === 3 ? -0.44 : 0.44;
@@ -325,26 +353,193 @@ export function updateSimulation(state, input, config, dt) {
     p.flagella.push(flag);
   }
 
-  // 7. Update drifting food microbes & initiate engulfment if stomach has room
-  const grabLimit = p.radius + fCfg.grabRange;
+  // 7. Update enemy cells (matching aesthetic, chipping combat, edible prey state)
+  const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
+  for (let i = state.enemies.length - 1; i >= 0; i--) {
+    const e = state.enemies[i];
+    if (e.chipCooldown > 0) e.chipCooldown = Math.max(0, e.chipCooldown - dt);
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3.5);
 
+    const dx = p.x - e.x;
+    const dy = p.y - e.y;
+    const dist = Math.hypot(dx, dy) || 0.0001;
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    // Determine AI state based on relative size
+    if (e.radius <= eCfg.edibleRadius) {
+      e.state = "edible";
+    } else if (e.radius < p.radius * 0.95) {
+      e.state = dist < eCfg.detectRange * 0.85 ? "flee" : "patrol";
+    } else if (e.radius > p.radius * 1.08) {
+      if (e.state !== "chase" && dist < eCfg.detectRange) {
+        e.state = "chase";
+      } else if (e.state === "chase" && dist > eCfg.loseRange) {
+        e.state = "patrol";
+      }
+    } else {
+      e.state = "patrol";
+    }
+
+    let targetSpeed = eCfg.patrolSpeed;
+    if (e.state === "chase") {
+      targetSpeed = eCfg.chaseSpeed;
+      e.vx += nx * eCfg.acceleration * dt;
+      e.vy += ny * eCfg.acceleration * dt;
+    } else if (e.state === "flee") {
+      targetSpeed = eCfg.fleeSpeed;
+      e.vx -= nx * eCfg.acceleration * 0.85 * dt;
+      e.vy -= ny * eCfg.acceleration * 0.85 * dt;
+    } else if (e.state === "edible") {
+      targetSpeed = fCfg.driftSpeed * 1.1;
+      e.turnTimer -= dt;
+      if (e.turnTimer <= 0) {
+        e.patrolAngle += (Math.random() - 0.5) * 1.6;
+        e.turnTimer = 2.0 + Math.random() * 2.0;
+      }
+      e.vx += Math.cos(e.patrolAngle) * 40 * dt;
+      e.vy += Math.sin(e.patrolAngle) * 40 * dt;
+    } else {
+      e.turnTimer -= dt;
+      if (e.turnTimer <= 0) {
+        e.patrolAngle += (Math.random() - 0.5) * 1.4;
+        e.turnTimer = 2.0 + Math.random() * 3.0;
+      }
+      e.vx += Math.cos(e.patrolAngle) * 75 * dt;
+      e.vy += Math.sin(e.patrolAngle) * 75 * dt;
+    }
+
+    // Clamp & drag enemy
+    e.vx *= Math.max(0, 1 - 1.9 * dt);
+    e.vy *= Math.max(0, 1 - 1.9 * dt);
+    const eSpeed = Math.hypot(e.vx, e.vy);
+    if (eSpeed > targetSpeed) {
+      e.vx = (e.vx / eSpeed) * targetSpeed;
+      e.vy = (e.vy / eSpeed) * targetSpeed;
+    }
+    if (eSpeed > 6) {
+      const targetH = Math.atan2(e.vy, e.vx);
+      e.heading += wrapAngle(targetH - e.heading) * Math.min(1, dt * 6);
+    }
+
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+
+    // Softly keep enemy inside Petri dish
+    const ed = Math.hypot(e.x, e.y);
+    const eLimit = world.radius - e.radius - 35;
+    if (ed > eLimit && ed > 0.0001) {
+      const enx = e.x / ed;
+      const eny = e.y / ed;
+      e.x = enx * eLimit;
+      e.y = eny * eLimit;
+      const dot = e.vx * enx + e.vy * eny;
+      if (dot > 0) {
+        e.vx -= 2 * dot * enx;
+        e.vy -= 2 * dot * eny;
+        e.patrolAngle = Math.atan2(-eny, -enx);
+      }
+    }
+
+    // Update enemy trailing flagella chains
+    const eBackX = -Math.cos(e.heading);
+    const eBackY = -Math.sin(e.heading);
+    const ePerpX = -eBackY;
+    const ePerpY = eBackX;
+    const eSegLen = Math.max(2.5, e.radius * 0.11);
+    const eSpeedRatio = Math.min(1, eSpeed / eCfg.chaseSpeed);
+
+    for (let f = 0; f < e.flagella.length; f++) {
+      const flag = e.flagella[f];
+      const nodes = flag.nodes;
+      const phaseShift = f * Math.PI * 0.7 + e.phase;
+      const sideOffset = flag.anchorOffset * e.radius;
+      nodes[0].x = e.x + eBackX * (e.radius * 0.88) + ePerpX * sideOffset;
+      nodes[0].y = e.y + eBackY * (e.radius * 0.88) + ePerpY * sideOffset;
+
+      for (let n = 1; n < nodes.length; n++) {
+        const prev = nodes[n - 1];
+        const curr = nodes[n];
+        const t = n / (nodes.length - 1);
+        const wave = Math.sin(t * 4.5 - state.time * (5 + eSpeedRatio * 10) + phaseShift) * (0.7 + eSpeedRatio * 1.6) * t;
+        curr.x += (ePerpX * wave + eBackX * 0.6) * dt * 22;
+        curr.y += (ePerpY * wave + eBackY * 0.6) * dt * 22;
+
+        const fdx = curr.x - prev.x;
+        const fdy = curr.y - prev.y;
+        const fdist = Math.hypot(fdx, fdy) || 0.0001;
+        const sc = eSegLen / fdist;
+        curr.x = prev.x + fdx * sc;
+        curr.y = prev.y + fdy * sc;
+      }
+    }
+
+    // If weakened enough, allow player to engulf it like food
+    const activeCount = p.digesting.length + p.engulfing.length;
+    if (e.state === "edible" && activeCount < p.maxStomachs) {
+      if (dist <= p.radius + fCfg.grabRange + e.radius * 0.4) {
+        const angle = Math.atan2(e.y - p.y, e.x - p.x);
+        const startRelDist = Math.max(1.08, dist / Math.max(p.radius, 1));
+        p.engulfing.push({
+          angle,
+          startDist: startRelDist,
+          dist: startRelDist,
+          radius: e.radius * 0.8,
+          progress: 0,
+          phase: e.phase,
+          mass: e.radius * e.radius * 0.16,
+        });
+        state.enemies.splice(i, 1);
+        continue;
+      }
+    }
+
+    // Collision / chipping between player and active enemy cell
+    if (e.state !== "edible" && dist < p.radius + e.radius) {
+      if (p.radius >= e.radius && e.chipCooldown <= 0) {
+        // Player chips away at smaller enemy
+        e.radius = Math.max(eCfg.edibleRadius * 0.78, e.radius - eCfg.chipDamage);
+        e.chipCooldown = eCfg.chipCooldown;
+        e.hitFlash = 1.0;
+        e.vx -= nx * eCfg.knockbackSpeed;
+        e.vy -= ny * eCfg.knockbackSpeed;
+        p.vx += nx * 70;
+        p.vy += ny * 70;
+      } else if (e.radius > p.radius && p.hitCooldown <= 0) {
+        // Larger enemy chips away at player & triggers Immune Response Boost
+        p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - pCfg.damageRadiusLoss);
+        p.hitCooldown = pCfg.hitCooldown;
+        p.immuneBoostTimer = pCfg.immuneBoostDuration;
+        p.hitFlash = 1.0;
+        p.vx += nx * pCfg.knockbackSpeed;
+        p.vy += ny * pCfg.knockbackSpeed;
+      }
+    }
+  }
+
+  // Keep dish populated with enemy cells
+  while (state.enemies.length < eCfg.count) {
+    state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, 380));
+  }
+
+  // 8. Update drifting food microbes & initiate engulfment if stomach has room
+  const grabLimit = p.radius + fCfg.grabRange;
   for (let i = state.foods.length - 1; i >= 0; i--) {
     const f = state.foods[i];
-
     f.x += f.vx * dt;
     f.y += f.vy * dt;
 
     const fd = Math.hypot(f.x, f.y);
     const fLimit = world.radius - f.radius - 20;
     if (fd > fLimit && fd > 0.0001) {
-      const nx = f.x / fd;
-      const ny = f.y / fd;
-      f.x = nx * fLimit;
-      f.y = ny * fLimit;
-      const dot = f.vx * nx + f.vy * ny;
+      const fnx = f.x / fd;
+      const fny = f.y / fd;
+      f.x = fnx * fLimit;
+      f.y = fny * fLimit;
+      const dot = f.vx * fnx + f.vy * fny;
       if (dot > 0) {
-        f.vx -= 2 * dot * nx;
-        f.vy -= 2 * dot * ny;
+        f.vx -= 2 * dot * fnx;
+        f.vy -= 2 * dot * fny;
       }
     }
 
@@ -357,7 +552,6 @@ export function updateSimulation(state, input, config, dt) {
       if (dist <= grabLimit + f.radius * 0.4) {
         const angle = Math.atan2(dy, dx);
         const startRelDist = Math.max(1.08, dist / Math.max(p.radius, 1));
-
         p.engulfing.push({
           angle,
           startDist: startRelDist,
@@ -367,7 +561,6 @@ export function updateSimulation(state, input, config, dt) {
           phase: f.phase,
           mass: f.radius * f.radius * 0.14,
         });
-
         state.foods.splice(i, 1);
       }
     }
@@ -379,121 +572,10 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // 8. Slice 2: Update patrolling/chasing macro-predators & player collisions
-  if (predCfg && state.predators) {
-    for (const pred of state.predators) {
-      const dx = p.x - pred.x;
-      const dy = p.y - pred.y;
-      const distToPlayer = Math.hypot(dx, dy) || 0.0001;
-
-      if (pred.state === "patrol") {
-        if (distToPlayer < predCfg.detectRange) {
-          pred.state = "chase";
-        } else {
-          pred.wanderTimer -= dt;
-          if (pred.wanderTimer <= 0) {
-            pred.wanderTimer = 1.8 + Math.random() * 2.6;
-            pred.wanderAngle = pred.heading + (Math.random() - 0.5) * 1.8;
-          }
-          const targetSpeed = predCfg.patrolSpeed;
-          const tx = Math.cos(pred.wanderAngle) * targetSpeed;
-          const ty = Math.sin(pred.wanderAngle) * targetSpeed;
-          pred.vx += (tx - pred.vx) * Math.min(1, dt * 1.8);
-          pred.vy += (ty - pred.vy) * Math.min(1, dt * 1.8);
-        }
-      } else if (pred.state === "chase") {
-        if (distToPlayer > predCfg.loseRange) {
-          pred.state = "patrol";
-          pred.wanderAngle = pred.heading;
-        } else {
-          const nx = dx / distToPlayer;
-          const ny = dy / distToPlayer;
-          pred.vx += nx * predCfg.acceleration * dt;
-          pred.vy += ny * predCfg.acceleration * dt;
-        }
-      }
-
-      // Clamp predator speed based on state
-      const maxPredSpeed =
-        pred.state === "chase" ? predCfg.chaseSpeed : predCfg.patrolSpeed;
-      const ps = Math.hypot(pred.vx, pred.vy);
-      if (ps > maxPredSpeed) {
-        pred.vx = (pred.vx / ps) * maxPredSpeed;
-        pred.vy = (pred.vy / ps) * maxPredSpeed;
-      }
-
-      if (ps > 5) {
-        const targetHeading = Math.atan2(pred.vy, pred.vx);
-        pred.heading += wrapAngle(targetHeading - pred.heading) * Math.min(1, dt * 5.0);
-      }
-
-      pred.x += pred.vx * dt;
-      pred.y += pred.vy * dt;
-
-      // Keep predators inside the Petri dish
-      const pd = Math.hypot(pred.x, pred.y);
-      const pLimit = world.radius - pred.radius - 35;
-      if (pd > pLimit && pd > 0.0001) {
-        const nx = pred.x / pd;
-        const ny = pred.y / pd;
-        pred.x = nx * pLimit;
-        pred.y = ny * pLimit;
-        const dot = pred.vx * nx + pred.vy * ny;
-        if (dot > 0) {
-          pred.vx -= 2 * dot * nx;
-          pred.vy -= 2 * dot * ny;
-        }
-        pred.wanderAngle = Math.atan2(-ny, -nx);
-      }
-
-      // Collision with player: elastic knockback + biomass loss + cooldown
-      const minDist = p.radius + pred.radius * 0.88;
-      if (distToPlayer < minDist) {
-        const nx = dx / distToPlayer;
-        const ny = dy / distToPlayer;
-
-        // Separate immediately so cells don't overlap endlessly
-        const overlap = minDist - distToPlayer;
-        p.x += nx * overlap * 0.85;
-        p.y += ny * overlap * 0.85;
-
-        if (p.hitCooldown <= 0) {
-          p.hitCooldown = predCfg.hitCooldown;
-          p.hitFlash = 1.0;
-
-          // Knock player away cleanly
-          p.vx = nx * predCfg.knockbackSpeed;
-          p.vy = ny * predCfg.knockbackSpeed;
-
-          // Recoil predator slightly
-          pred.vx -= nx * 90;
-          pred.vy -= ny * 90;
-
-          // Shave biomass (never drops below baseRadius)
-          p.targetRadius = Math.max(
-            pCfg.baseRadius,
-            p.targetRadius - predCfg.damageRadiusLoss
-          );
-
-          // Squash the player membrane at the impact angle
-          const hitAngle = Math.atan2(-ny, -nx);
-          for (let m = 0; m < pCfg.membranePoints; m++) {
-            const theta = (m / pCfg.membranePoints) * Math.PI * 2;
-            const ad = wrapAngle(theta - hitAngle);
-            if (Math.abs(ad) < 0.85) {
-              p.membraneVel[m] -= Math.cos(ad) * 2.4;
-            }
-          }
-        }
-      }
-    }
-  }
-
   // 9. Advance engulfment progress
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
     e.progress += dt / Math.max(0.75, fCfg.engulfDuration);
-
     const t = Math.min(1, e.progress);
     const glideT = t * t * (3 - 2 * t);
     e.dist = e.startDist + (0.52 - e.startDist) * glideT;
@@ -517,7 +599,6 @@ export function updateSimulation(state, input, config, dt) {
           p.membraneVel[m] -= Math.cos(ad) * 1.1;
         }
       }
-
       p.engulfing.splice(i, 1);
     }
   }
@@ -553,7 +634,6 @@ export function updateSimulation(state, input, config, dt) {
 
   for (let i = 0; i < count; i++) {
     const theta = (i / count) * Math.PI * 2;
-
     const wave =
       Math.sin(theta * 3 + state.time * pCfg.wobbleSpeed) * pCfg.wobbleAmplitude +
       Math.cos(theta * 5 - state.time * (pCfg.wobbleSpeed * 0.7)) * (pCfg.wobbleAmplitude * 0.5);
@@ -564,7 +644,6 @@ export function updateSimulation(state, input, config, dt) {
       const angleDiff = wrapAngle(theta - wallNormalAngle);
       const cosDiff = Math.cos(angleDiff);
       const proximity = Math.max(wallCompression, Math.max(0, 1 - (wallDist - p.radius * 0.7) / 40));
-
       if (cosDiff > 0) {
         targetOffset -= proximity * Math.pow(cosDiff, 1.4) * 0.36;
       }
@@ -580,7 +659,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // 12. Physics-driven flexible flagella chains
+  // 12. Physics-driven flexible player flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
@@ -616,14 +695,13 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 13. Smooth camera follow & progressive zoom-out as cell grows
+  // 13. Smooth camera follow & discrete zoom interpolation
   const camLerp = 1 - Math.exp(-cCfg.smoothing * dt);
   state.camera.x += (p.x - state.camera.x) * camLerp;
   state.camera.y += (p.y - state.camera.y) * camLerp;
 
-  const targetZoom = cCfg.baseZoom - p.growthProgress * (cCfg.baseZoom - cCfg.minZoom);
-  const zoomLerp = 1 - Math.exp(-cCfg.zoomSmoothing * dt);
-  state.camera.zoom += (targetZoom - state.camera.zoom) * zoomLerp;
+  const zoomLerp = 1 - Math.exp(-mCfg.zoomSmoothing * dt);
+  state.camera.zoom += (scope.targetZoom - state.camera.zoom) * zoomLerp;
 
   // 14. Gently drift ambient parallax debris
   for (const layer of state.layers) {
