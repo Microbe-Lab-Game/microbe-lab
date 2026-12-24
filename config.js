@@ -1,8 +1,8 @@
 /**
  * config.js
  * WHAT: Single source of truth for all game settings, microscope magnification
- *       tiers, player/enemy cell physics, chipping combat, immune boost,
- *       phagocytosis, stomach limits, and visual themes.
+ *       tiers, volume-based growth, relative enemy scaling, chipping combat,
+ *       immune boost, phagocytosis, and visual themes.
  * HOW:  Exported as a plain JavaScript object (`CONFIG`).
  * WHY:  Keeping numbers and colors in one place lets us define new disease
  *       levels (e.g., Virus at x800 vs. Parasite at x200) with zero code edits.
@@ -11,7 +11,7 @@
 export const CONFIG = {
   // World dimensions (large circular Petri dish)
   world: {
-    radius: 1600,
+    radius: 1800,
     wallSoftness: 120,
     wallStiffness: 6.5,
   },
@@ -36,8 +36,8 @@ export const CONFIG = {
   player: {
     baseRadius: 40,
     minRadius: 24,
-    maxRadius: 190,
-    maxSpeed: 360,             // Snappier cruising & dodge speed
+    maxRadius: 240,
+    maxSpeed: 360,
     acceleration: 820,
     drag: 2.8,
     membranePoints: 32,
@@ -50,12 +50,12 @@ export const CONFIG = {
     immuneBoostMultiplier: 1.55,
     hitCooldown: 1.25,
     knockbackSpeed: 260,
-    damageRadiusLoss: 6.0,
+    damageRadiusLoss: 0.11,    // Proportional fraction of current radius lost per bite
   },
 
-  // Phagocytosis, pseudopod reach, stomach limit & digestion tuning
+  // Phagocytosis, pseudopod reach, stomach limit & volume-based digestion tuning
   food: {
-    count: 70,
+    count: 75,
     minRadius: 5.5,
     maxRadius: 11.5,
     driftSpeed: 18,
@@ -63,24 +63,24 @@ export const CONFIG = {
     engulfDuration: 0.72,
     digestDuration: 4.2,
     baseStomachs: 1,
-    growthPerMass: 0.095,
+    volumeGainScale: 0.95,     // Multiplier converting prey volume (r³) into player volume
   },
 
-  // Other cell microbes (weighted toward bigger threats for real challenge)
+  // Other cell microbes — scaled dynamically relative to player size
   enemies: {
-    count: 12,
-    minRadius: 22,             // Smaller cells you can chip down & eat
-    maxRadius: 78,             // Larger predators that hunt you
-    largerSpawnChance: 0.60,   // ~60% spawn larger than the player's current size
-    edibleRadius: 16,          // Once chipped below this, they can be engulfed
-    chipDamage: 6.0,           // Radius lost per bump by the smaller cell
-    chipCooldown: 0.55,
-    patrolSpeed: 68,           // Brisker ambient cruising
-    chaseSpeed: 185,           // Real threat, still slower than player's 360 maxSpeed
-    fleeSpeed: 155,
-    acceleration: 310,
-    detectRange: 290,
-    loseRange: 440,
+    count: 14,
+    largerSpawnChance: 0.56,   // ~56% spawn larger than the player's current size
+    minScaleVsPlayer: 0.45,    // Smallest relative spawn size
+    maxScaleVsPlayer: 1.85,    // Largest relative spawn size
+    edibleRatio: 0.62,         // Edible once chipped below 62% of player's current radius
+    chipFraction: 0.14,        // Fraction of enemy's current radius chipped off per bump
+    chipCooldown: 0.52,
+    patrolSpeed: 72,
+    chaseSpeed: 190,
+    fleeSpeed: 158,
+    acceleration: 315,
+    detectRange: 300,
+    loseRange: 450,
     knockbackSpeed: 210,
   },
 
@@ -133,6 +133,7 @@ export const CONFIG = {
     granuleColor: "rgba(200, 235, 250, 0.45)",
     vacuoleStroke: "rgba(180, 230, 250, 0.34)",
     immuneBoostGlow: "rgba(120, 245, 255, 0.75)",
+    enzymeColor: "rgba(180, 255, 230, 0.95)",
 
     // Varied enemy cell palettes (same aesthetic as player, distinct tints)
     enemyPalettes: [
