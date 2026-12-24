@@ -1,71 +1,92 @@
 /**
  * config.js
- * WHAT: Single source of truth for all game settings, physics constants,
- *       camera behavior, pseudopod phagocytosis, stomach limits, predators,
- *       and visual theme.
- * HOW:  Exported as a plain JavaScript object (`CONFIG`) imported by the
- *       simulation and renderer.
- * WHY:  Keeping numbers and colors out of the game logic lets us balance
- *       gameplay or swap entire "microscope" aesthetics in one place.
+ * WHAT: Single source of truth for all game settings, microscope magnification
+ *       tiers, player/enemy cell physics, chipping combat, immune boost,
+ *       phagocytosis, stomach limits, and visual themes.
+ * HOW:  Exported as a plain JavaScript object (`CONFIG`).
+ * WHY:  Keeping numbers and colors in one place lets us define new disease
+ *       levels (e.g., Virus at x800 vs. Parasite at x200) with zero code edits.
  */
 
 export const CONFIG = {
   // World dimensions (large circular Petri dish)
   world: {
-    radius: 1500,          // Total playable radius in world pixels
-    wallSoftness: 120,     // Distance from rim where elastic push-back begins
-    wallStiffness: 6.5,    // How firmly the Petri dish wall pushes the cell back
+    radius: 1600,
+    wallSoftness: 120,
+    wallStiffness: 6.5,
   },
 
-  // Camera follow and dynamic zoom-out as the cell grows
+  // Microscope magnification ladder & discrete step-zoom settings
+  microscope: {
+    // Available real-world objective magnifications from highest to lowest
+    magnifications: [800, 400, 200, 100, 50, 20, 10],
+    // Level theme starting point (0 = x800 Virus, 2 = x200 Parasite, etc.)
+    startMagIndex: 2,          // Default: x200
+    // Lowest index allowed to zoom out to (e.g., 6 = x10)
+    maxZoomOutIndex: 6,
+    // Relative world zoom factor per step down in magnification
+    zoomRatioPerStep: 0.68,
+    // Diameter growth multiplier that triggers a zoom-out step
+    zoomOutTriggerRatio: 1.55,
+    // Diameter shrink multiplier (below tier baseline) that zooms back in
+    zoomInTriggerRatio: 0.82,
+    zoomSmoothing: 4.5,
+  },
+
   camera: {
-    smoothing: 5.5,        // Higher = snappier follow; lower = floatier glide
-    baseZoom: 1.0,         // Starting zoom level
-    minZoom: 0.58,         // Furthest zoom out as the cell becomes large
-    zoomSmoothing: 2.5,    // How smoothly the camera pulls back during growth
+    smoothing: 5.5,
+    baseZoom: 1.0,
   },
 
-  // Player single-cell physics & soft-body membrane tuning
+  // Player single-cell physics (40px radius = 80px starting diameter)
   player: {
-    baseRadius: 34,        // Resting radius at start
-    maxRadius: 92,         // Maximum growth size
-    maxSpeed: 290,         // Top swimming speed in pixels per second
-    acceleration: 620,     // Thrust force when dragging to steer
-    drag: 2.8,             // Fluid resistance slowing the cell down in agar
-    membranePoints: 32,    // Number of points forming the continuous circular hull
-    stretchFactor: 0.28,   // How much the cell elongates into a teardrop at top speed
-    wobbleAmplitude: 0.045,// Subtle resting organic breathing/undulation
-    wobbleSpeed: 2.2,      // Speed of the gentle resting ripple
-    ciliaCount: 44,        // Fine outer cilia bristles around the membrane
+    baseRadius: 40,
+    minRadius: 24,
+    maxRadius: 190,
+    maxSpeed: 280,
+    acceleration: 610,
+    drag: 2.8,
+    membranePoints: 32,
+    stretchFactor: 0.26,
+    wobbleAmplitude: 0.045,
+    wobbleSpeed: 2.2,
+    ciliaCount: 44,
+    // Immune response retreat boost when chipped by a larger cell
+    immuneBoostDuration: 1.15,
+    immuneBoostMultiplier: 1.55,
+    hitCooldown: 1.35,
+    knockbackSpeed: 240,
+    damageRadiusLoss: 5.5,
   },
 
   // Phagocytosis, pseudopod reach, stomach limit & digestion tuning
   food: {
-    count: 65,             // Target number of drifting food microbes in the dish
-    minRadius: 5,          // Smallest nutrient speck
-    maxRadius: 10.5,       // Largest nutrient speck
-    driftSpeed: 18,        // Gentle ambient swimming/drift speed
-    grabRange: 28,         // Extra distance beyond membrane where cell can reach out
-    engulfDuration: 0.78,  // Seconds it takes the membrane to envelop and draw food in
-    digestDuration: 4.5,   // Seconds it takes an engulfed vacuole to dissolve
-    baseStomachs: 1,       // Starting stomach capacity
-    zoomStepPerStomach: 0.10, // Gain +1 stomach for every 0.10 zoom-out milestone
-    growthPerMass: 0.085,  // How much radius is gained per unit of digested biomass
+    count: 70,
+    minRadius: 5.5,
+    maxRadius: 11.5,
+    driftSpeed: 16,
+    grabRange: 30,
+    engulfDuration: 0.78,
+    digestDuration: 4.2,
+    baseStomachs: 1,
+    growthPerMass: 0.095,
   },
 
-  // Slice 2: Hostile predator microbes
-  predators: {
-    count: 6,              // Number of patrolling predators in the dish
-    minRadius: 42,         // Slightly larger than starting player
-    maxRadius: 68,         // Heavy macro-predators
-    patrolSpeed: 68,       // Lazy cruising speed
-    chaseSpeed: 215,       // Hunting speed (slower than player's 290 top speed!)
-    acceleration: 340,     // Turn/lunge force when hunting
-    detectRange: 310,      // Distance at which predator spots the player
-    loseRange: 490,        // Distance at which predator breaks off the chase
-    damageRadiusLoss: 4.5, // Biomass (radius) lost on a predator bite
-    hitCooldown: 1.4,      // Invulnerability window after taking a hit (seconds)
-    knockbackSpeed: 260,   // Recoil velocity when bumped by a predator
+  // Other cell microbes (same aesthetic as player, varied sizes/colors)
+  enemies: {
+    count: 9,
+    minRadius: 22,             // Smaller cells you can chip down & eat
+    maxRadius: 72,             // Larger cells that can chip away at you
+    edibleRadius: 16,          // Once chipped below this, they can be engulfed
+    chipDamage: 5.5,           // Radius lost per bump by the smaller cell
+    chipCooldown: 0.55,        // Brief spacing between consecutive chips
+    patrolSpeed: 42,           // Much calmer cruising speed
+    chaseSpeed: 115,           // Slower & fairer hunting speed
+    fleeSpeed: 105,            // Smaller cells try to drift away when chipped
+    acceleration: 190,
+    detectRange: 250,
+    loseRange: 380,
+    knockbackSpeed: 190,
   },
 
   // 3-layer parallax ambient debris for dark-field depth-of-field
@@ -99,7 +120,7 @@ export const CONFIG = {
     },
   ],
 
-  // Swappable visual theme: Dark-Field Pond Water (Indigo-Black + Rim Light)
+  // Swappable visual theme: Dark-Field Pond Water
   theme: {
     backgroundInner: "#0b1322",
     backgroundOuter: "#020408",
@@ -107,7 +128,7 @@ export const CONFIG = {
     dishRimStroke: "rgba(165, 215, 250, 0.30)",
     dishRimGlow: "rgba(85, 150, 210, 0.14)",
 
-    // Player cell palette (translucent blue-teal with crisp bright dark-field rim)
+    // Player cell palette
     cellCoreGlow: "rgba(125, 220, 225, 0.24)",
     cellEdgeFill: "rgba(45, 115, 145, 0.16)",
     cellMembraneStroke: "rgba(225, 248, 255, 0.88)",
@@ -116,24 +137,54 @@ export const CONFIG = {
     nucleusCore: "rgba(245, 252, 255, 0.96)",
     granuleColor: "rgba(200, 235, 250, 0.45)",
     vacuoleStroke: "rgba(180, 230, 250, 0.34)",
+    immuneBoostGlow: "rgba(120, 245, 255, 0.75)",
 
-    // Predator microbe palette (crimson-amber danger contrast)
-    predatorCoreGlow: "rgba(235, 88, 72, 0.30)",
-    predatorEdgeFill: "rgba(115, 28, 36, 0.24)",
-    predatorMembraneStroke: "rgba(255, 165, 130, 0.86)",
-    predatorNucleusGlow: "rgba(255, 110, 75, 0.85)",
-    predatorNucleusCore: "rgba(255, 235, 195, 0.96)",
+    // Varied enemy cell palettes (same aesthetic as player, distinct tints)
+    enemyPalettes: [
+      {
+        coreGlow: "rgba(235, 185, 110, 0.22)",
+        edgeFill: "rgba(130, 88, 42, 0.16)",
+        membraneStroke: "rgba(255, 228, 175, 0.82)",
+        ciliaStroke: "rgba(255, 220, 165, 0.28)",
+        nucleusGlow: "rgba(255, 200, 120, 0.78)",
+        nucleusCore: "rgba(255, 248, 225, 0.95)",
+      },
+      {
+        coreGlow: "rgba(215, 130, 175, 0.22)",
+        edgeFill: "rgba(115, 48, 85, 0.16)",
+        membraneStroke: "rgba(250, 198, 225, 0.82)",
+        ciliaStroke: "rgba(245, 185, 218, 0.28)",
+        nucleusGlow: "rgba(240, 155, 200, 0.78)",
+        nucleusCore: "rgba(255, 238, 248, 0.95)",
+      },
+      {
+        coreGlow: "rgba(175, 210, 115, 0.22)",
+        edgeFill: "rgba(82, 112, 46, 0.16)",
+        membraneStroke: "rgba(222, 245, 185, 0.82)",
+        ciliaStroke: "rgba(210, 235, 170, 0.28)",
+        nucleusGlow: "rgba(195, 230, 130, 0.78)",
+        nucleusCore: "rgba(248, 255, 230, 0.95)",
+      },
+      {
+        coreGlow: "rgba(165, 150, 235, 0.22)",
+        edgeFill: "rgba(74, 62, 135, 0.16)",
+        membraneStroke: "rgba(214, 205, 255, 0.82)",
+        ciliaStroke: "rgba(200, 190, 248, 0.28)",
+        nucleusGlow: "rgba(185, 170, 250, 0.78)",
+        nucleusCore: "rgba(242, 238, 255, 0.95)",
+      },
+    ],
 
-    // Varied organic food & ingested vacuole hues (amber, algae green, crimson)
+    // Food & vacuoles
     foodCore: "rgba(255, 224, 142, 0.94)",
     foodGlow: "rgba(228, 165, 72, 0.30)",
     foodStroke: "rgba(255, 238, 180, 0.65)",
     digestVacuoleRing: "rgba(230, 240, 255, 0.44)",
     digestHues: [
-      "rgba(245, 195, 95, 0.92)",  // Golden diatom
-      "rgba(135, 215, 125, 0.90)", // Symbiotic algae green
-      "rgba(225, 125, 105, 0.90)", // Ochre/crimson particle
-      "rgba(190, 215, 105, 0.90)", // Olive spore
+      "rgba(245, 195, 95, 0.92)",
+      "rgba(135, 215, 125, 0.90)",
+      "rgba(225, 125, 105, 0.90)",
+      "rgba(190, 215, 105, 0.90)",
     ],
   },
 };
