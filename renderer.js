@@ -2,122 +2,167 @@
  * renderer.js
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
- *       drifting food microbes, Petri dish rim, and a single continuous
- *       double-walled membrane that organically deforms into a pseudopod cup
- *       to envelop food, plus propulsive cilia, physics-driven flagella,
- *       digesting vacuoles, and eyepiece vignette.
+ *       drifting food microbes, Petri dish rim, and a continuous double-walled
+ *       membrane that dynamically inserts extra vertices to form a true
+ *       encircling pseudopod cup -> pinch/vacuole -> retract sequence.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
 
-// Helper: shortest signed angle difference in [-PI, PI]
 function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 }
 
-// Compute the continuous membrane loop, including organic pseudopod deformation
-function getMembranePoints(player, pCfg) {
+// Compute the base cell membrane point at any angle `theta`
+function getBaseMembranePoint(player, pCfg, theta) {
   const count = pCfg.membranePoints;
   const offsets = player.membraneOffsets;
-  const pts = [];
 
+  // Interpolate offset smoothly between the two nearest physics vertices
+  const norm = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const fIdx = (norm / (Math.PI * 2)) * count;
+  const i0 = Math.floor(fIdx) % count;
+  const i1 = (i0 + 1) % count;
+  const frac = fIdx - Math.floor(fIdx);
+  const offset = offsets[i0] + (offsets[i1] - offsets[i0]) * frac;
+
+  const r = player.radius * (1 + offset);
   const stretch = player.speedRatio * pCfg.stretchFactor;
   const cosH = Math.cos(player.heading);
   const sinH = Math.sin(player.heading);
 
+  const lx = Math.cos(theta) * r;
+  const ly = Math.sin(theta) * r;
+
+  const along = lx * cosH + ly * sinH;
+  const perp = -lx * sinH + ly * cosH;
+
+  const stretchedAlong = along * (1 + stretch);
+  const stretchedPerp = perp * (1 - stretch * 0.38);
+
+  return {
+    x: player.x + stretchedAlong * cosH - stretchedPerp * sinH,
+    y: player.y + stretchedAlong * sinH + stretchedPerp * cosH,
+  };
+}
+
+// Build the high-resolution continuous membrane loop, splicing extra points
+// around any active engulfment so the cell can draw a true encircling cup.
+function getMembranePoints(player, pCfg) {
+  const count = pCfg.membranePoints;
+  const pts = [];
+
   for (let i = 0; i < count; i++) {
     const theta = (i / count) * Math.PI * 2;
-    let r = player.radius * (1 + offsets[i]);
+    const nextTheta = ((i + 1) / count) * Math.PI * 2;
 
-    // Base circular point relative to cell center
-    const lx = Math.cos(theta) * r;
-    const ly = Math.sin(theta) * r;
-
-    // Velocity-aligned stretch (teardrop shape at top speed)
-    const along = lx * cosH + ly * sinH;
-    const perp = -lx * sinH + ly * cosH;
-    const stretchedAlong = along * (1 + stretch);
-    const stretchedPerp = perp * (1 - stretch * 0.38);
-
-    let px = player.x + stretchedAlong * cosH - stretchedPerp * sinH;
-    let py = player.y + stretchedAlong * sinH + stretchedPerp * cosH;
-
-    // Organically deform the membrane itself toward any active engulfment
+    // Check if an active engulfment sits inside or near this angular segment
+    let activeEngulf = null;
     for (const e of player.engulfing) {
-      const ad = wrapAngle(theta - e.angle);
-      const absAd = Math.abs(ad);
-
-      // Only deform vertices in the angular wedge facing the food
-      const wedgeWidth = 0.58;
-      if (absAd < wedgeWidth) {
-        const p = e.progress;
-        const foodDist = e.dist * player.radius;
-
-        // Only push outward while food is outside/crossing the membrane
-        if (foodDist > player.radius * 0.72) {
-          const cosE = Math.cos(e.angle);
-          const sinE = Math.sin(e.angle);
-          const perpEX = -sinE;
-          const perpEY = cosE;
-
-          const foodX = player.x + cosE * foodDist;
-          const foodY = player.y + sinE * foodDist;
-
-          // Smooth extension (0..0.38) and wrap (0.38..0.68)
-          const extendT = Math.min(1, p / 0.38);
-          const smoothExtend = 1 - Math.pow(1 - extendT, 3);
-          const wrapT = p <= 0.38 ? 0 : Math.min(1, (p - 0.38) / 0.30);
-          const smoothWrap = wrapT * wrapT * (3 - 2 * wrapT);
-
-          // Normalized position across the wedge: -1 (left), 0 (center), +1 (right)
-          const u = ad / wedgeWidth;
-          // Bell-curve weight that smoothly blends into the main cell membrane at edges
-          const blend = Math.cos(u * (Math.PI / 2));
-          const smoothBlend = blend * blend;
-
-          // Neck target just behind the food microbe
-          const collarR = e.radius + 3.2;
-          const neckDist = Math.max(player.radius * 0.96, foodDist - collarR * 0.85);
-          const targetCenterDist =
-            player.radius + (neckDist - player.radius) * smoothExtend;
-
-          // Center of the wedge forms a slender organic neck; flanks flare out
-          // slightly to wrap around the food microbe like a macrophage cup
-          const wrapAngleAroundFood = u * Math.PI * 0.92 * smoothWrap;
-          const sideSign = u >= 0 ? 1 : -1;
-
-          let tx = player.x + cosE * targetCenterDist;
-          let ty = player.y + sinE * targetCenterDist;
-
-          if (wrapT > 0) {
-            // Pull the outer vertices smoothly around the sides of the food
-            const aroundDist =
-              collarR * (0.45 + 0.55 * smoothWrap);
-            tx =
-              foodX -
-              cosE * Math.cos(wrapAngleAroundFood) * aroundDist +
-              perpEX * Math.sin(wrapAngleAroundFood) * aroundDist;
-            ty =
-              foodY -
-              sinE * Math.cos(wrapAngleAroundFood) * aroundDist +
-              perpEY * Math.sin(wrapAngleAroundFood) * aroundDist;
-          } else {
-            // While extending, pinch the wedge slightly inward for a sleek neck
-            const pinchWidth = Math.max(2.5, e.radius * 0.55) * u;
-            tx += perpEX * pinchWidth * sideSign * (1 - Math.abs(u) * 0.25);
-            ty += perpEY * pinchWidth * sideSign * (1 - Math.abs(u) * 0.25);
-          }
-
-          // Smoothly blend this vertex from its base membrane spot to the pseudopod shape
-          px = px + (tx - px) * smoothBlend;
-          py = py + (ty - py) * smoothBlend;
-        }
+      const midAngle = theta + (Math.PI / count);
+      if (Math.abs(wrapAngle(midAngle - e.angle)) < (Math.PI / count) * 1.15) {
+        activeEngulf = e;
+        break;
       }
     }
 
-    pts.push({ x: px, y: py });
+    if (!activeEngulf) {
+      pts.push(getBaseMembranePoint(player, pCfg, theta));
+      continue;
+    }
+
+    // Splice a high-res 5-stage phagocytosis contour directly into the membrane loop:
+    // 0.00 - 0.30: Reach out toward food
+    // 0.30 - 0.62: Encircle food from both sides with two continuous arms
+    // 0.62 - 0.78: Pinch shut & form vacuole around food
+    // 0.78 - 1.00: Retract smoothly back into main cell body
+    const e = activeEngulf;
+    const p = e.progress;
+    const foodDist = e.dist * player.radius;
+
+    // Once mostly pulled back inside, return to normal membrane contour
+    if (foodDist <= player.radius * 0.78 && p > 0.78) {
+      pts.push(getBaseMembranePoint(player, pCfg, theta));
+      continue;
+    }
+
+    const reachT = Math.min(1, p / 0.30);
+    const smoothReach = 1 - Math.pow(1 - reachT, 3);
+
+    const wrapT = p <= 0.30 ? 0 : Math.min(1, (p - 0.30) / 0.32);
+    const smoothWrap = wrapT * wrapT * (3 - 2 * wrapT);
+
+    const retractT = p <= 0.70 ? 0 : Math.min(1, (p - 0.70) / 0.30);
+    const smoothRetract = retractT * retractT * (3 - 2 * retractT);
+
+    const cosE = Math.cos(e.angle);
+    const sinE = Math.sin(e.angle);
+    const perpX = -sinE;
+    const perpY = cosE;
+
+    const foodX = player.x + cosE * foodDist;
+    const foodY = player.y + sinE * foodDist;
+
+    const collarR = e.radius + 3.4;
+    const neckHalfW = Math.max(3.2, e.radius * 0.58) * (1 - smoothRetract * 0.65);
+
+    // Where the pseudopod meets the main cell wall
+    const baseLeft = getBaseMembranePoint(player, pCfg, e.angle - 0.34);
+    const baseRight = getBaseMembranePoint(player, pCfg, e.angle + 0.34);
+
+    // How far out the neck extends before wrapping
+    const outerReach = Math.max(player.radius * 0.98, foodDist - collarR * 0.92);
+    const currReach = player.radius + (outerReach - player.radius) * smoothReach * (1 - smoothRetract * 0.55);
+
+    const neckLX = player.x + cosE * currReach - perpX * neckHalfW;
+    const neckLY = player.y + sinE * currReach - perpY * neckHalfW;
+    const neckRX = player.x + cosE * currReach + perpX * neckHalfW;
+    const neckRY = player.y + sinE * currReach + perpY * neckHalfW;
+
+    // 1. Left shoulder leading from cell wall into the reaching neck
+    pts.push(baseLeft);
+    pts.push({ x: neckLX, y: neckLY });
+
+    // 2. Left wrapping arm curving around the food microbe
+    const armSteps = 6;
+    const maxWrapAngle = Math.PI * 0.96 * smoothWrap * (1 - smoothRetract * 0.88);
+    const backAngle = e.angle + Math.PI;
+
+    for (let s = 1; s <= armSteps; s++) {
+      const a = backAngle - (s / armSteps) * maxWrapAngle;
+      pts.push({
+        x: foodX + Math.cos(a) * collarR,
+        y: foodY + Math.sin(a) * collarR,
+      });
+    }
+
+    // 3. Inner pocket between the arms so the mouth wraps tightly around the food
+    if (smoothWrap > 0.1) {
+      pts.push({
+        x: foodX + Math.cos(backAngle) * (collarR * 0.92),
+        y: foodY + Math.sin(backAngle) * (collarR * 0.92),
+      });
+    }
+
+    // 4. Right wrapping arm curving back down from the far side
+    for (let s = armSteps; s >= 1; s--) {
+      const a = backAngle + (s / armSteps) * maxWrapAngle;
+      pts.push({
+        x: foodX + Math.cos(a) * collarR,
+        y: foodY + Math.sin(a) * collarR,
+      });
+    }
+
+    // 5. Right shoulder returning to main cell wall
+    pts.push({ x: neckRX, y: neckRY });
+    pts.push(baseRight);
+
+    // Skip the next base vertex slightly to keep spacing smooth around the shoulder
+    if (nextTheta > theta) {
+      // handled naturally by loop
+    }
   }
 
   return pts;
@@ -299,12 +344,26 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Draw food microbes being actively enveloped (sits inside the deforming membrane)
+  // 3. Draw food microbes being enveloped & their forming vacuole ring
   for (const e of player.engulfing) {
     const dist = e.dist * player.radius;
     const ex = player.x + Math.cos(e.angle) * dist;
     const ey = player.y + Math.sin(e.angle) * dist;
+
     drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme);
+
+    // Stage 4: Form visible vacuole membrane ring around the encircled food
+    if (e.progress > 0.55) {
+      const vacT = Math.min(1, (e.progress - 0.55) / 0.23);
+      ctx.save();
+      ctx.globalAlpha = vacT * 0.85;
+      ctx.strokeStyle = theme.digestVacuoleRing;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(ex, ey, e.radius + 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // 4. Continuous translucent cytoplasm fill (flows seamlessly into the pseudopod cup)
@@ -327,7 +386,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // 6. Tightly spaced inner membrane wall (deforms smoothly right along with the outer wall)
+  // 6. Tightly spaced inner membrane wall (deforms right along with the cup)
   const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
