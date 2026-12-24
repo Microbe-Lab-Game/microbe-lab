@@ -3,8 +3,8 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
  *       drifting food microbes, Petri dish rim, and a continuous double-walled
- *       membrane using normal-based insetting and a single smooth organic
- *       engulfment contour (no sharp beaks, no hard phase breaks).
+ *       membrane using normal-based insetting and a true 2D food-locked
+ *       pseudopod bay (the membrane and food share the exact same motion curve).
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -15,87 +15,156 @@ function wrapAngle(a) {
   return a;
 }
 
-// Compute the base cell membrane point at any angle `theta`, with one smooth
-// continuous organic bulge & cup depression for any active engulfment.
-function getMembranePoints(player, pCfg) {
-  // Use a slightly denser loop so the curving pseudopod cup is always silky smooth
-  const drawCount = 64;
+// Compute the base soft-body membrane point at any angle `theta`
+function getBaseMembranePoint(player, pCfg, theta) {
   const physCount = pCfg.membranePoints;
   const offsets = player.membraneOffsets;
+
+  const norm = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const fIdx = (norm / (Math.PI * 2)) * physCount;
+  const i0 = Math.floor(fIdx) % physCount;
+  const i1 = (i0 + 1) % physCount;
+  const frac = fIdx - Math.floor(fIdx);
+  const baseOffset = offsets[i0] + (offsets[i1] - offsets[i0]) * frac;
+
+  const r = player.radius * (1 + baseOffset);
   const stretch = player.speedRatio * pCfg.stretchFactor;
   const cosH = Math.cos(player.heading);
   const sinH = Math.sin(player.heading);
 
+  const lx = Math.cos(theta) * r;
+  const ly = Math.sin(theta) * r;
+  const along = lx * cosH + ly * sinH;
+  const perp = -lx * sinH + ly * cosH;
+
+  const stretchedAlong = along * (1 + stretch);
+  const stretchedPerp = perp * (1 - stretch * 0.38);
+
+  return {
+    x: player.x + stretchedAlong * cosH - stretchedPerp * sinH,
+    y: player.y + stretchedAlong * sinH + stretchedPerp * cosH,
+  };
+}
+
+// Single shared motion state for an active engulfment so the membrane pocket
+// and the food microbe are 100% locked together from start to finish.
+function getEngulfGeometry(player, e) {
+  const p = Math.min(1, Math.max(0, e.progress));
+  const cosE = Math.cos(e.angle);
+  const sinE = Math.sin(e.angle);
+
+  // Smoothly draw the food straight into the cytoplasm on one continuous curve
+  const glideT = p * p * (3 - 2 * p);
+  const foodDist = (e.startDist + (0.52 - e.startDist) * glideT) * player.radius;
+  const foodX = player.x + cosE * foodDist;
+  const foodY = player.y + sinE * foodDist;
+
+  // One smooth open-to-closed envelope for the pseudopod arms wrapping the food:
+  // Peaks around mid-grab (0.45..0.55) so the arms clearly hug the microbe,
+  // then seamlessly relaxes as the pocket sinks inside the main cell body.
+  const envelope = Math.sin(p * Math.PI);
+  const wrapAmount = Math.pow(Math.max(0, envelope), 0.65);
+
+  return { p, cosE, sinE, foodDist, foodX, foodY, wrapAmount };
+}
+
+// Build the continuous 2D membrane loop, splicing a true rounded U-shaped cup
+// centered directly on each engulfed food microbe's coordinates.
+function getMembranePoints(player, pCfg) {
+  const drawCount = 64;
   const pts = [];
+  const halfStep = Math.PI / drawCount;
+
+  // Track which engulfments we've already spliced so each one inserts once
+  const spliced = new Set();
 
   for (let i = 0; i < drawCount; i++) {
     const theta = (i / drawCount) * Math.PI * 2;
 
-    // Smoothly interpolate the physics soft-body offset at `theta`
-    const norm = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-    const fIdx = (norm / (Math.PI * 2)) * physCount;
-    const i0 = Math.floor(fIdx) % physCount;
-    const i1 = (i0 + 1) % physCount;
-    const frac = fIdx - Math.floor(fIdx);
-    const baseOffset = offsets[i0] + (offsets[i1] - offsets[i0]) * frac;
-
-    let r = player.radius * (1 + baseOffset);
-
-    // Add one single continuous fluid engulfment wave—NO hard phase breaks
+    // Check if this angle lies inside the shoulder wedge of an active engulfment
+    let hitEngulf = null;
     for (const e of player.engulfing) {
-      const p = Math.min(1, Math.max(0, e.progress));
-      const ad = wrapAngle(theta - e.angle);
-
-      // Wide, soft shoulder spread so it flows organically out of the cell body
-      const lobeWidth = 0.62;
-      if (Math.abs(ad) < lobeWidth) {
-        const u = ad / lobeWidth; // -1..1 across the mouth
-        const outerBell = Math.cos(u * (Math.PI / 2));
-        const smoothOuter = outerBell * outerBell; // Smoothly hits 0 slope at edges
-
-        // Single continuous envelope: rises smoothly to meet food, relaxes smoothly back
-        const envelope = Math.sin(p * Math.PI);
-        const reachHeight =
-          Math.max(e.radius * 1.4, (e.startDist - 0.85) * player.radius + e.radius * 1.1) *
-          Math.pow(envelope, 0.72);
-
-        // Two rounded lobes formed by a gentle smooth cup dip in the very center
-        // while the food is outside; the dip smoothly fills in as the lobes fuse.
-        const cupWidth = 0.42;
-        let cupDip = 0;
-        if (Math.abs(u) < cupWidth) {
-          const cu = u / cupWidth;
-          const dipBell = Math.cos(cu * (Math.PI / 2));
-          // Open U-shaped cup during the first ~65% of the grab, then closes smoothly
-          const openFactor = Math.sin(Math.min(1, p / 0.72) * Math.PI);
-          cupDip = dipBell * dipBell * (e.radius * 1.35) * openFactor;
-        }
-
-        // Combined smooth organic displacement (always C1-continuous, never a sharp beak)
-        r += smoothOuter * reachHeight - cupDip * smoothOuter;
+      const ad = Math.abs(wrapAngle(theta - e.angle));
+      const wedge = 0.56;
+      if (ad < wedge) {
+        hitEngulf = e;
+        break;
       }
     }
 
-    // Apply subtle velocity teardrop stretch
-    const lx = Math.cos(theta) * r;
-    const ly = Math.sin(theta) * r;
-    const along = lx * cosH + ly * sinH;
-    const perp = -lx * sinH + ly * cosH;
+    if (!hitEngulf) {
+      pts.push(getBaseMembranePoint(player, pCfg, theta));
+      continue;
+    }
 
-    const stretchedAlong = along * (1 + stretch);
-    const stretchedPerp = perp * (1 - stretch * 0.38);
+    if (spliced.has(hitEngulf)) {
+      // Skip base vertices inside the wedge; the spliced 2D cup replaces them
+      continue;
+    }
+    spliced.add(hitEngulf);
+
+    const e = hitEngulf;
+    const { p, cosE, sinE, foodDist, foodX, foodY, wrapAmount } =
+      getEngulfGeometry(player, e);
+
+    // If the food is already tucked well inside, let the outer wall sit normally
+    if (foodDist <= player.radius * 0.72 && p > 0.78) {
+      pts.push(getBaseMembranePoint(player, pCfg, theta));
+      continue;
+    }
+
+    const backAngle = e.angle + Math.PI;
+    const perpX = -sinE;
+    const perpY = cosE;
+
+    // Clear gap between the food microbe and the wrapping membrane wall
+    const cupR = e.radius + 3.8;
+    const shoulderAngle = 0.56;
+    const baseL = getBaseMembranePoint(player, pCfg, e.angle - shoulderAngle);
+    const baseR = getBaseMembranePoint(player, pCfg, e.angle + shoulderAngle);
+
+    // How far around the food the two rounded arms reach (up to ~160° each side)
+    const maxWrap = Math.PI * 0.88 * wrapAmount;
+
+    // Left shoulder flows tangentially straight onto the outer edge of the cup
+    const leftArmTipAngle = backAngle - maxWrap;
+    const leftRimX = foodX + Math.cos(leftArmTipAngle) * cupR;
+    const leftRimY = foodY + Math.sin(leftArmTipAngle) * cupR;
+
+    pts.push(baseL);
+    pts.push({
+      x: (baseL.x + leftRimX) * 0.5 - perpX * (3.5 * wrapAmount),
+      y: (baseL.y + leftRimY) * 0.5 - perpY * (3.5 * wrapAmount),
+    });
+
+    // Smooth semicircular/U-shaped bay wrapping *behind* and *around* the food
+    const baySteps = 10;
+    for (let s = 0; s <= baySteps; s++) {
+      const t = s / baySteps; // 0 (left tip) -> 0.5 (back of food) -> 1 (right tip)
+      const a = backAngle - maxWrap + t * (maxWrap * 2);
+      pts.push({
+        x: foodX + Math.cos(a) * cupR,
+        y: foodY + Math.sin(a) * cupR,
+      });
+    }
+
+    // Right shoulder flows smoothly back into the main cell membrane
+    const rightArmTipAngle = backAngle + maxWrap;
+    const rightRimX = foodX + Math.cos(rightArmTipAngle) * cupR;
+    const rightRimY = foodY + Math.sin(rightArmTipAngle) * cupR;
 
     pts.push({
-      x: player.x + stretchedAlong * cosH - stretchedPerp * sinH,
-      y: player.y + stretchedAlong * sinH + stretchedPerp * cosH,
+      x: (baseR.x + rightRimX) * 0.5 + perpX * (3.5 * wrapAmount),
+      y: (baseR.y + rightRimY) * 0.5 + perpY * (3.5 * wrapAmount),
     });
+    pts.push(baseR);
   }
 
   return pts;
 }
 
 // Compute the inner bacterial membrane wall by stepping inward along each
-// vertex's local curve normal (so it never pinches or creates sharp corners on lobes).
+// vertex's local curve normal (keeps the double wall crisp & parallel everywhere).
 function getInsetPoints(pts, insetPx) {
   const len = pts.length;
   const inner = [];
@@ -105,7 +174,6 @@ function getInsetPoints(pts, insetPx) {
     const curr = pts[i];
     const next = pts[(i + 1) % len];
 
-    // Tangent vector from previous neighbor to next neighbor
     const tx = next.x - prev.x;
     const ty = next.y - prev.y;
     const tLen = Math.hypot(tx, ty) || 1;
@@ -285,27 +353,20 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Draw food microbes moving smoothly inside the cup; fade in the fused
-  // vacuole ring gradually across the second half of the action.
+  // 3. Draw food microbes locked inside the exact same `(foodX, foodY)` center
+  // as the 2D membrane cup wrapping around them.
   for (const e of player.engulfing) {
-    const p = Math.min(1, Math.max(0, e.progress));
-    // Smoothly glide from startDist into cytoplasm over the full 0..1 curve
-    const glideT = p * p * (3 - 2 * p);
-    const drawDist =
-      (e.startDist + (0.52 - e.startDist) * glideT) * player.radius;
-    const ex = player.x + Math.cos(e.angle) * drawDist;
-    const ey = player.y + Math.sin(e.angle) * drawDist;
+    const { p, foodX, foodY } = getEngulfGeometry(player, e);
+    drawSingleFood(ctx, foodX, foodY, e.radius, e.phase, 3.2, time, theme);
 
-    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme);
-
-    if (p > 0.55) {
-      const vacT = Math.min(1, (p - 0.55) / 0.45);
+    if (p > 0.58) {
+      const vacT = Math.min(1, (p - 0.58) / 0.42);
       ctx.save();
       ctx.globalAlpha = vacT * 0.85;
       ctx.strokeStyle = theme.digestVacuoleRing;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(ex, ey, e.radius + 3.2, 0, Math.PI * 2);
+      ctx.arc(foodX, foodY, e.radius + 3.2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
