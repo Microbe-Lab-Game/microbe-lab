@@ -1,10 +1,10 @@
 /**
  * renderer.js
- * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B).
+ * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
  *       drifting food microbes, Petri dish rim, double-walled soft-body player
- *       cell with propulsive cilia, physics-driven flagella chains, visible
- *       digesting food vacuoles, and eyepiece vignette.
+ *       cell with propulsive cilia, physics-driven flagella chains, active
+ *       pseudopod engulfment, visible digesting food vacuoles, and vignette.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -98,34 +98,36 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   ctx.globalAlpha = 1;
 }
 
+// Draw a single glowing amber/gold food microbe at (x, y)
+function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme) {
+  const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
+  const r = radius * pulse;
+
+  const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * 2.1);
+  grad.addColorStop(0, theme.foodGlow);
+  grad.addColorStop(1, "rgba(235, 175, 80, 0)");
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = theme.foodCore;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = theme.foodStroke;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
 // Draw drifting glowing amber/gold food microbes around the Petri dish
 function drawFoodMicrobes(ctx, foods, time, theme) {
   for (const f of foods) {
-    const pulse = 1 + Math.sin(time * f.wobbleSpeed + f.phase) * 0.08;
-    const r = f.radius * pulse;
-
-    // Soft outer dark-field halo
-    const grad = ctx.createRadialGradient(f.x, f.y, r * 0.1, f.x, f.y, r * 2.1);
-    grad.addColorStop(0, theme.foodGlow);
-    grad.addColorStop(1, "rgba(235, 175, 80, 0)");
-
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, r * 2.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner glowing nutrient body
-    ctx.fillStyle = theme.foodCore;
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, r * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp outer rim
-    ctx.strokeStyle = theme.foodStroke;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
-    ctx.stroke();
+    drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme);
   }
 }
 
@@ -157,9 +159,23 @@ function drawTrailingFlagella(ctx, player, theme) {
 
 function drawPlayerCell(ctx, state, config) {
   const { player, time } = state;
-  const { player: pCfg, theme } = config;
+  const { player: pCfg, food: fCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
+
+  // 0. Subtle faint grab-range ring when the cell has a free stomach slot
+  const activeCount = player.digesting.length + player.engulfing.length;
+  if (activeCount < player.maxStomachs) {
+    ctx.save();
+    ctx.strokeStyle = theme.cellCiliaStroke;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 8]);
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, player.radius + fCfg.grabRange, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 1. Physics-driven trailing flagella
   drawTrailingFlagella(ctx, player, theme);
@@ -203,7 +219,15 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Continuous translucent cytoplasm fill
+  // 3. Draw food microbes currently being pulled inside by pseudopod arms
+  for (const e of player.engulfing) {
+    const dist = e.dist * player.radius;
+    const ex = player.x + Math.cos(e.angle) * dist;
+    const ey = player.y + Math.sin(e.angle) * dist;
+    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme);
+  }
+
+  // 4. Continuous translucent cytoplasm fill (stretches out around engulfing food)
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
     player.x - player.radius * 0.15,
@@ -218,12 +242,12 @@ function drawPlayerCell(ctx, state, config) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // 4. Outer membrane wall
+  // 5. Outer membrane wall
   ctx.strokeStyle = theme.cellMembraneStroke;
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // 5. Tightly spaced inner membrane wall
+  // 6. Tightly spaced inner membrane wall
   const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
@@ -233,7 +257,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // 6. Subtle internal vacuoles
+  // 7. Subtle internal structural vacuoles
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
@@ -248,7 +272,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // 7. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
+  // 8. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
   for (const d of player.digesting) {
     const dist = d.dist * player.radius;
     const dx = player.x + Math.cos(d.angle) * dist;
@@ -259,14 +283,12 @@ function drawPlayerCell(ctx, state, config) {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Surrounding digestive vacuole ring
     ctx.strokeStyle = theme.digestVacuoleRing;
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.arc(dx, dy, (d.radius + 3.2) * pulse, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Shrinking food microbe core
     ctx.fillStyle = theme.foodCore;
     ctx.beginPath();
     ctx.arc(dx, dy, Math.max(1, d.radius * 0.72), 0, Math.PI * 2);
@@ -275,7 +297,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // 8. Tiny drifting internal cytoplasmic granules
+  // 9. Tiny drifting internal cytoplasmic granules
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
@@ -290,7 +312,7 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // 9. Prominent glowing central nucleus
+  // 10. Prominent glowing central nucleus
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
   const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
   const nucR = player.radius * 0.28;
