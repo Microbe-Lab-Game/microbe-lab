@@ -2,7 +2,7 @@
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
  *       enemy scaling, proportional chipping/edible threshold, INDEPENDENT
- *       per-organelle spring inertia (each with its own mass/weight), organic
+ *       per-organelle spring inertia for BOTH player and enemy cells, organic
  *       spring-driven engulfment, random Brownian enzyme swarms, smooth
  *       under-cell blur alpha, and varied flagella.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
@@ -43,7 +43,6 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
 // Helper: give any internal organelle its own independent inertia & weight
 function stepOrganelleInertia(item, ax, ay, dt, maxDist) {
   const m = item.mass ?? 1.0;
-  // Heavier items react more strongly to acceleration/braking and recover slower
   const forceX = -ax * (0.016 + m * 0.014);
   const forceY = -ay * (0.016 + m * 0.014);
 
@@ -141,12 +140,55 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
   }
 
   const angle = Math.random() * Math.PI * 2;
+  const initVx = Math.cos(angle) * eCfg.patrolSpeed * 0.6;
+  const initVy = Math.sin(angle) * eCfg.patrolSpeed * 0.6;
+
+  // Lightweight independent internal organelles for each enemy cell
+  const granules = [];
+  const gCount = 8 + Math.floor(Math.random() * 5);
+  for (let i = 0; i < gCount; i++) {
+    granules.push({
+      angle: Math.random() * Math.PI * 2,
+      dist: 0.18 + Math.random() * 0.56,
+      radius: 1.0 + Math.random() * 1.9,
+      alpha: 0.25 + Math.random() * 0.45,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.5 + Math.random() * 1.0,
+      mass: 0.45 + Math.random() * 1.25,
+      stiffness: 24 + Math.random() * 36,
+      damping: 4.5 + Math.random() * 3.8,
+      ox: 0,
+      oy: 0,
+      vx: 0,
+      vy: 0,
+    });
+  }
+
+  const vacuoles = [];
+  const vCount = 2 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < vCount; i++) {
+    vacuoles.push({
+      angle: Math.random() * Math.PI * 2,
+      dist: 0.28 + Math.random() * 0.36,
+      radius: 2.8 + Math.random() * 3.5,
+      phase: Math.random() * Math.PI * 2,
+      mass: 0.75 + Math.random() * 1.35,
+      stiffness: 20 + Math.random() * 22,
+      damping: 4.0 + Math.random() * 3.0,
+      ox: 0,
+      oy: 0,
+      vx: 0,
+      vy: 0,
+    });
+  }
 
   return {
     x,
     y,
-    vx: Math.cos(angle) * eCfg.patrolSpeed * 0.6,
-    vy: Math.sin(angle) * eCfg.patrolSpeed * 0.6,
+    vx: initVx,
+    vy: initVy,
+    prevVx: initVx,
+    prevVy: initVy,
     heading: angle,
     radius,
     targetRadius: radius,
@@ -158,6 +200,17 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     hitFlash: 0,
     phase: Math.random() * Math.PI * 2,
     underCellAlpha: 0,
+    nucleus: {
+      mass: 1.85,
+      stiffness: 16,
+      damping: 4.8,
+      ox: 0,
+      oy: 0,
+      vx: 0,
+      vy: 0,
+    },
+    granules,
+    vacuoles,
     flagella: [createFlagellum(-0.22, 0, 10), createFlagellum(0.22, 1, 10)],
   };
 }
@@ -171,7 +224,6 @@ function wrapAngle(a) {
 export function createInitialState(config) {
   const { world, player, food: fCfg, enemies: eCfg, parallaxLayers, camera, microscope: mCfg, theme } = config;
 
-  // Each granule gets its own independent weight, spring stiffness, damping & offset
   const granules = [];
   for (let i = 0; i < 28; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -195,7 +247,6 @@ export function createInitialState(config) {
     });
   }
 
-  // Each vacuole gets its own independent weight & spring response
   const vacuoles = [];
   for (let i = 0; i < 8; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -217,7 +268,6 @@ export function createInitialState(config) {
     });
   }
 
-  // Each mitochondrion gets its own independent weight & spring response
   const mitochondria = [];
   for (let i = 0; i < 6; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -305,7 +355,6 @@ export function createInitialState(config) {
       hitCooldown: 0,
       immuneBoostTimer: 0,
       hitFlash: 0,
-      // Nucleus has its own heavy independent inertia
       nucleus: {
         mass: 2.0,
         stiffness: 16,
@@ -315,7 +364,6 @@ export function createInitialState(config) {
         vx: 0,
         vy: 0,
       },
-      // Kept for soft glow gradient center
       internalOffsetX: 0,
       internalOffsetY: 0,
       granules,
@@ -418,19 +466,16 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Player acceleration driving independent organelle inertia
   const safeDt = Math.max(0.001, dt);
   const ax = (p.vx - p.prevVx) / safeDt;
   const ay = (p.vy - p.prevVy) / safeDt;
 
-  // Step nucleus independently
   if (p.nucleus) {
     stepOrganelleInertia(p.nucleus, ax, ay, dt, p.radius * 0.24);
     p.internalOffsetX = p.nucleus.ox * 0.6;
     p.internalOffsetY = p.nucleus.oy * 0.6;
   }
 
-  // Step every granule, vacuole, and mitochondrion independently
   for (const g of p.granules) {
     stepOrganelleInertia(g, ax, ay, dt, p.radius * 0.26);
   }
@@ -441,7 +486,6 @@ export function updateSimulation(state, input, config, dt) {
     stepOrganelleInertia(m, ax, ay, dt, p.radius * 0.22);
   }
 
-  // Discrete Microscope Step-Zoom
   const zoomOutRadius = scope.tierBaseRadius * mCfg.zoomOutTriggerRatio;
   const zoomInRadius = scope.tierBaseRadius * mCfg.zoomInTriggerRatio;
   const stepsFromStart = scope.magIndex - mCfg.startMagIndex;
@@ -484,12 +528,15 @@ export function updateSimulation(state, input, config, dt) {
     p.flagella.push(flag);
   }
 
-  // Enemy cells with proportional edible threshold & smooth chipping
+  // Enemy cells with independent organelle inertia
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
   const edibleThreshold = p.radius * (eCfg.edibleRatio ?? 0.62);
 
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
+    e.prevVx = e.vx;
+    e.prevVy = e.vy;
+
     if (e.chipCooldown > 0) e.chipCooldown = Math.max(0, e.chipCooldown - dt);
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3.5);
 
@@ -565,6 +612,23 @@ export function updateSimulation(state, input, config, dt) {
 
     e.x += e.vx * dt;
     e.y += e.vy * dt;
+
+    // Step enemy's independent organelle inertia
+    const eax = (e.vx - e.prevVx) / safeDt;
+    const eay = (e.vy - e.prevVy) / safeDt;
+    if (e.nucleus) {
+      stepOrganelleInertia(e.nucleus, eax, eay, dt, e.radius * 0.24);
+    }
+    if (e.granules) {
+      for (const g of e.granules) {
+        stepOrganelleInertia(g, eax, eay, dt, e.radius * 0.26);
+      }
+    }
+    if (e.vacuoles) {
+      for (const v of e.vacuoles) {
+        stepOrganelleInertia(v, eax, eay, dt, e.radius * 0.22);
+      }
+    }
 
     const ed = Math.hypot(e.x, e.y);
     const eLimit = world.radius - e.radius - 35;
@@ -722,7 +786,6 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // Fluid, organic engulfment with its own mass-weighted inertia
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
     e.progress += dt / Math.max(0.65, fCfg.engulfDuration);
@@ -783,7 +846,6 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Volume-based digestion with independent mass-weighted inertia & random Brownian enzymes
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
@@ -852,7 +914,6 @@ export function updateSimulation(state, input, config, dt) {
 
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 5.2);
 
-  // Spring-damped squishy soft-body membrane
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -883,7 +944,6 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // Physics-driven flexible player flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
