@@ -1,43 +1,89 @@
 /**
  * audio.js
- * WHAT: Procedural Web Audio API sound design & contextual ambient music
- *       for Microbe Lab. Zero external audio files needed.
- * HOW:  Synthesizes a watery droplet "plop" on phagocytosis snap-back,
- *       soft thuds on chipping, a shimmering sweep on immune boost,
- *       and a generative ambient soundscape that adapts to cell speed,
- *       microscope magnification, active digestion, and nearby threats.
+ * WHAT: Lush, atmospheric Web Audio API sound design & generative ambient music
+ *       for Microbe Lab. Zero external MP3 files needed.
+ * HOW:  Uses a procedurally generated algorithmic reverb (`ConvolverNode`),
+ *       glassy water-drop / glockenspiel overtones on phagocytosis, evolving
+ *       swelling pad chords (no constant flat drone), a minor-key phased
+ *       pad/lead that fades in during chases, and a jarring microscopic glitch
+ *       burst when attacked.
  * WHY:  Keeping audio isolated in its own module means `simulation.js` stays
- *       pure math and sound can be muted or swapped per disease level later.
+ *       pure math and soundscapes can be swapped per disease level later.
  */
 
-// Calm pentatonic scale frequencies (D minor / F major ambient feel)
-const PENTATONIC = [
-  146.83, // D3
-  174.61, // F3
-  196.00, // G3
-  220.00, // A3
-  261.63, // C4
+// Bright crystalline pentatonic notes (D minor / F major feel)
+const CHIME_NOTES = [
   293.66, // D4
   349.23, // F4
   392.00, // G4
   440.00, // A4
   523.25, // C5
+  587.33, // D5
+  698.46, // F5
+  783.99, // G5
+  880.00, // A5
 ];
+
+// Lush ambient chord voicings (frequencies in Hz)
+const CALM_CHORDS = [
+  [146.83, 220.00, 261.63, 329.63], // Dm9
+  [174.61, 220.00, 261.63, 329.63], // Fmaj7
+  [130.81, 196.00, 246.94, 293.66], // Cmaj9
+  [116.54, 174.61, 220.00, 293.66], // Bbmaj7
+];
+
+// Minor-key tension notes for chase sequences
+const CHASE_SCALE = [
+  293.66, // D4
+  329.63, // E4
+  349.23, // F4
+  440.00, // A4
+  466.16, // Bb4
+  554.37, // C#5 (harmonic minor pull)
+];
+
+// Generate a silky, dark-field stereo reverb impulse response in memory
+function createReverbImpulse(ctx, duration = 2.8, decay = 2.6) {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.floor(sampleRate * duration);
+  const impulse = ctx.createBuffer(2, length, sampleRate);
+
+  for (let ch = 0; ch < 2; ch++) {
+    const data = impulse.getChannelData(ch);
+    let lastOut = 0;
+    for (let i = 0; i < length; i++) {
+      const n = Math.random() * 2 - 1;
+      // Gently low-pass the noise tail so it sounds like warm water/space
+      lastOut = lastOut * 0.72 + n * 0.28;
+      const env = Math.pow(1 - i / length, decay);
+      data[i] = lastOut * env;
+    }
+  }
+  return impulse;
+}
 
 export function createAudioEngine() {
   let ctx = null;
   let masterGain = null;
-  let padFilter = null;
-  let padOscA = null;
-  let padOscB = null;
-  let tensionGain = null;
-  let tensionOsc = null;
+  let dryBus = null;
+  let reverbBus = null;
+
+  // Chase minor-key phased pad bus
+  let chaseGain = null;
+  let chaseFilter = null;
+  let chaseLfo = null;
+  let chaseOscA = null;
+  let chaseOscB = null;
 
   let unlocked = false;
   let muted = false;
-  let chimeTimer = 1.8;
 
-  // Must be called inside a user gesture (pointerdown/touchstart) on mobile
+  let chordTimer = 0.6;
+  let chordIndex = 0;
+  let chimeTimer = 1.9;
+  let chaseArpTimer = 0.4;
+  let chaseLevel = 0;
+
   function unlock() {
     if (unlocked) {
       if (ctx && ctx.state === "suspended") ctx.resume();
@@ -49,45 +95,65 @@ export function createAudioEngine() {
 
     ctx = new AudioCtx();
     masterGain = ctx.createGain();
-    masterGain.gain.value = muted ? 0 : 0.42;
+    masterGain.gain.value = muted ? 0 : 0.48;
     masterGain.connect(ctx.destination);
 
-    // 1. Warm watery ambient pad (two softly detuned oscillators + low-pass)
-    padFilter = ctx.createBiquadFilter();
-    padFilter.type = "lowpass";
-    padFilter.frequency.value = 340;
-    padFilter.Q.value = 1.8;
+    // Dry bus + shared lush algorithmic reverb bus
+    dryBus = ctx.createGain();
+    dryBus.gain.value = 0.72;
+    dryBus.connect(masterGain);
 
-    const padGain = ctx.createGain();
-    padGain.gain.value = 0.14;
+    const convolver = ctx.createConvolver();
+    convolver.buffer = createReverbImpulse(ctx, 3.0, 2.8);
 
-    padOscA = ctx.createOscillator();
-    padOscA.type = "sine";
-    padOscA.frequency.value = 73.42; // D2
+    reverbBus = ctx.createGain();
+    reverbBus.gain.value = 0.58;
+    convolver.connect(reverbBus);
+    reverbBus.connect(masterGain);
 
-    padOscB = ctx.createOscillator();
-    padOscB.type = "triangle";
-    padOscB.frequency.value = 110.0; // A2 (gentle fifth)
-    padOscB.detune.value = 5;
+    // Helper node alias for routing to reverb
+    reverbBus.input = convolver;
 
-    padOscA.connect(padFilter);
-    padOscB.connect(padFilter);
-    padFilter.connect(padGain);
-    padGain.connect(masterGain);
+    // Minor-key phased chase pad (silent unless a larger enemy is chasing)
+    chaseGain = ctx.createGain();
+    chaseGain.gain.value = 0;
 
-    padOscA.start();
-    padOscB.start();
+    chaseFilter = ctx.createBiquadFilter();
+    chaseFilter.type = "bandpass";
+    chaseFilter.frequency.value = 420;
+    chaseFilter.Q.value = 2.6;
 
-    // 2. Subtle harmonic tension hum (fades in only when a larger enemy chases you)
-    tensionGain = ctx.createGain();
-    tensionGain.gain.value = 0;
+    // Slow phasing LFO sweeping the filter cutoff during a chase
+    chaseLfo = ctx.createOscillator();
+    chaseLfo.type = "sine";
+    chaseLfo.frequency.value = 0.55;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 220;
+    chaseLfo.connect(lfoDepth);
+    lfoDepth.connect(chaseFilter.frequency);
+    chaseLfo.start();
 
-    tensionOsc = ctx.createOscillator();
-    tensionOsc.type = "sine";
-    tensionOsc.frequency.value = 82.41; // E2 (mild dissonant tension against D2)
-    tensionOsc.connect(tensionGain);
-    tensionGain.connect(masterGain);
-    tensionOsc.start();
+    chaseOscA = ctx.createOscillator();
+    chaseOscA.type = "sawtooth";
+    chaseOscA.frequency.value = 146.83; // D3
+
+    chaseOscB = ctx.createOscillator();
+    chaseOscB.type = "triangle";
+    chaseOscB.frequency.value = 155.56; // Eb3/F tension detune
+    chaseOscB.detune.value = -9;
+
+    const chasePre = ctx.createGain();
+    chasePre.gain.value = 0.12;
+
+    chaseOscA.connect(chasePre);
+    chaseOscB.connect(chasePre);
+    chasePre.connect(chaseFilter);
+    chaseFilter.connect(chaseGain);
+    chaseGain.connect(dryBus);
+    chaseGain.connect(reverbBus.input);
+
+    chaseOscA.start();
+    chaseOscB.start();
 
     unlocked = true;
   }
@@ -95,43 +161,94 @@ export function createAudioEngine() {
   function setMuted(nextMuted) {
     muted = nextMuted;
     if (masterGain && ctx) {
-      masterGain.gain.setTargetAtTime(muted ? 0 : 0.42, ctx.currentTime, 0.08);
+      masterGain.gain.setTargetAtTime(muted ? 0 : 0.48, ctx.currentTime, 0.08);
     }
   }
 
-  // Quiet, watery bubble "plop" when phagocytosis pinches shut
+  // Swelling atmospheric chord pad (breathes in and out with silence between)
+  function triggerPadChord(magIndex) {
+    if (!unlocked || muted || !ctx) return;
+
+    const now = ctx.currentTime;
+    const chord = CALM_CHORDS[chordIndex % CALM_CHORDS.length];
+    chordIndex += 1;
+
+    // Higher magnifications (x800, x400) sit slightly brighter & airier
+    const octaveMult = magIndex <= 1 ? 1.5 : magIndex >= 4 ? 0.85 : 1.0;
+
+    chord.forEach((baseFreq, i) => {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = i % 2 === 0 ? "sine" : "triangle";
+      osc.frequency.value = baseFreq * octaveMult;
+      osc.detune.value = (i - 1.5) * 4.5; // Gentle organic chorus width
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(280, now);
+      filter.frequency.exponentialRampToValueAtTime(760, now + 3.2);
+      filter.frequency.exponentialRampToValueAtTime(240, now + 7.5);
+
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.linearRampToValueAtTime(0.038, now + 2.6 + i * 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 7.8);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(reverbBus.input);
+      gain.connect(dryBus);
+
+      osc.start(now);
+      osc.stop(now + 8.0);
+    });
+  }
+
+  // Bright, glassy water-drop / glockenspiel "plop" when phagocytosis seals
   function playPlop(isEnemy = false, sizeRatio = 1.0) {
     if (!unlocked || muted || !ctx) return;
 
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
+    const baseFreq = isEnemy
+      ? 392.0 // G4 warm bell for swallowed enemy
+      : Math.max(523.25, 783.99 - sizeRatio * 140); // Bright C5..G5 droplet
 
-    // Bigger prey = slightly deeper, rounder plop
-    const baseFreq = isEnemy ? 165 : Math.max(210, 320 - sizeRatio * 60);
+    // Fundamental sine (water drop pitch-rise)
+    const osc1 = ctx.createOscillator();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(baseFreq * 0.88, now);
+    osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, now + 0.038);
+    osc1.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.14);
 
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(baseFreq * 0.72, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, now + 0.045);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.92, now + 0.14);
+    // Subtle glassy glockenspiel overtone (~2.76x harmonic)
+    const osc2 = ctx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(baseFreq * 2.76, now);
 
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(750, now);
+    const g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.001, now);
+    g1.gain.linearRampToValueAtTime(isEnemy ? 0.16 : 0.12, now + 0.008);
+    g1.gain.exponentialRampToValueAtTime(0.0008, now + (isEnemy ? 0.65 : 0.42));
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(isEnemy ? 0.28 : 0.20, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.0008, now);
+    g2.gain.linearRampToValueAtTime(isEnemy ? 0.045 : 0.032, now + 0.004);
+    g2.gain.exponentialRampToValueAtTime(0.0005, now + 0.16);
 
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(masterGain);
+    osc1.connect(g1);
+    osc2.connect(g2);
+    g1.connect(dryBus);
+    g1.connect(reverbBus.input);
+    g2.connect(dryBus);
+    g2.connect(reverbBus.input);
 
-    osc.start(now);
-    osc.stop(now + 0.21);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.7);
+    osc2.stop(now + 0.2);
   }
 
-  // Soft muted bump when chipping a smaller enemy
+  // Soft muted glassy tick when chipping a smaller enemy
   function playChip() {
     if (!unlocked || muted || !ctx) return;
 
@@ -140,101 +257,166 @@ export function createAudioEngine() {
     const gain = ctx.createGain();
 
     osc.type = "sine";
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.075);
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
 
     osc.connect(gain);
-    gain.connect(masterGain);
+    gain.connect(dryBus);
+    gain.connect(reverbBus.input);
 
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.11);
   }
 
-  // Brief airy sweep when a larger enemy triggers your immune response boost
-  function playImmuneBoost() {
+  // Jarring microscopic "glitch" tear when attacked by a larger enemy
+  function playAttackGlitch() {
     if (!unlocked || muted || !ctx) return;
 
     const now = ctx.currentTime;
+
+    // 1. Short band-passed white-noise tear
+    const bufLen = Math.floor(ctx.sampleRate * 0.13);
+    const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1100, now);
+    bp.frequency.exponentialRampToValueAtTime(320, now + 0.11);
+    bp.Q.value = 3.2;
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.24, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(dryBus);
+    noise.start(now);
+
+    // 2. Rapid pitch-stuttered dissonant grain
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const og = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.setValueAtTime(92, now + 0.028);
+    osc.frequency.setValueAtTime(310, now + 0.055);
+    osc.frequency.setValueAtTime(74, now + 0.088);
 
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.24);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 980;
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.16, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    og.gain.setValueAtTime(0.14, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
 
-    osc.connect(gain);
-    gain.connect(masterGain);
-
+    osc.connect(lp);
+    lp.connect(og);
+    og.connect(dryBus);
     osc.start(now);
-    osc.stop(now + 0.36);
+    osc.stop(now + 0.15);
   }
 
-  // Gentle watery droplet chime for the generative ambient music
+  // Sparse crystalline ambient droplet chime
   function playAmbientChime(magIndex, isDigesting) {
     if (!unlocked || muted || !ctx) return;
 
     const now = ctx.currentTime;
-    const notePool = isDigesting
-      ? PENTATONIC.slice(2, 9)
-      : PENTATONIC.slice(0, 7);
-    const freq = notePool[Math.floor(Math.random() * notePool.length)];
-    // Higher magnifications (x800, x400) sit slightly brighter in pitch
-    const pitchShift = magIndex <= 1 ? 1.5 : magIndex >= 4 ? 0.75 : 1.0;
+    const pool = isDigesting ? CHIME_NOTES.slice(2) : CHIME_NOTES.slice(0, 7);
+    const freq = pool[Math.floor(Math.random() * pool.length)];
+    const shift = magIndex <= 1 ? 1.25 : magIndex >= 4 ? 0.85 : 1.0;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
     osc.type = "sine";
-    osc.frequency.setValueAtTime(freq * pitchShift, now);
+    osc.frequency.setValueAtTime(freq * shift, now);
 
-    gain.gain.setValueAtTime(0.0008, now);
-    gain.gain.linearRampToValueAtTime(0.065, now + 0.06);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 2.4);
+    gain.gain.setValueAtTime(0.0005, now);
+    gain.gain.linearRampToValueAtTime(0.042, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 2.2);
 
     osc.connect(gain);
-    gain.connect(masterGain);
+    gain.connect(reverbBus.input);
 
     osc.start(now);
-    osc.stop(now + 2.5);
+    osc.stop(now + 2.3);
   }
 
-  // Called every frame from main.js to adapt the ambient score to gameplay
+  // Subtle minor-key phased pulse note when being chased
+  function playChaseNote() {
+    if (!unlocked || muted || !ctx) return;
+
+    const now = ctx.currentTime;
+    const freq = CHASE_SCALE[Math.floor(Math.random() * CHASE_SCALE.length)];
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+
+    filter.type = "lowpass";
+    filter.frequency.value = 1200;
+
+    gain.gain.setValueAtTime(0.0005, now);
+    gain.gain.linearRampToValueAtTime(0.045 * chaseLevel, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.9);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(reverbBus.input);
+
+    osc.start(now);
+    osc.stop(now + 0.95);
+  }
+
   function update(state, dt) {
     if (!unlocked || muted || !ctx) return;
 
     const p = state.player;
     const scope = state.microscope;
     const now = ctx.currentTime;
-
-    // 1. Pad pitch & filter shift smoothly with zoom level and swim speed
-    const magDepth = scope.magIndex / 6; // 0 (x800) .. 1 (x10)
-    const targetCutoff = 260 + p.speedRatio * 340 + (1 - magDepth) * 180;
-    padFilter.frequency.setTargetAtTime(targetCutoff, now, 0.35);
-
-    const rootFreq = magDepth > 0.65 ? 65.41 : magDepth > 0.3 ? 73.42 : 82.41;
-    padOscA.frequency.setTargetAtTime(rootFreq, now, 1.2);
-    padOscB.frequency.setTargetAtTime(rootFreq * 1.5, now, 1.2);
-
-    // 2. Fade in subtle tension hum when any larger enemy is actively chasing
     const beingChased = state.enemies.some((e) => e.state === "chase");
-    tensionGain.gain.setTargetAtTime(beingChased ? 0.075 : 0, now, 0.6);
 
-    // 3. Schedule sparse, context-aware generative droplet chimes
+    // Smoothly fade minor-key phased chase pad in/out
+    const targetChase = beingChased ? 1.0 : 0.0;
+    chaseLevel += (targetChase - chaseLevel) * Math.min(1, dt * 1.6);
+    chaseGain.gain.setTargetAtTime(chaseLevel * 0.24, now, 0.25);
+
+    // 1. Evolving swelling pad chords (with quiet breathing room between them)
+    chordTimer -= dt;
+    if (chordTimer <= 0) {
+      triggerPadChord(scope.magIndex);
+      chordTimer = beingChased ? 6.5 : 8.5 + Math.random() * 2.5;
+    }
+
+    // 2. Sparse glassy ambient chimes
     chimeTimer -= dt;
     if (chimeTimer <= 0) {
-      const isDigesting = p.digesting.length > 0;
-      playAmbientChime(scope.magIndex, isDigesting);
-      // Play slightly more often while moving fast or digesting prey
-      const baseWait = beingChased ? 1.15 : isDigesting ? 1.55 : 2.5;
-      chimeTimer = baseWait + Math.random() * 1.9 - p.speedRatio * 0.45;
+      playAmbientChime(scope.magIndex, p.digesting.length > 0);
+      const baseWait = p.digesting.length > 0 ? 1.8 : 2.8;
+      chimeTimer = Math.max(0.9, baseWait + Math.random() * 2.2 - p.speedRatio * 0.5);
+    }
+
+    // 3. Minor-key pulsing lead notes when actively chased
+    if (chaseLevel > 0.2) {
+      chaseArpTimer -= dt;
+      if (chaseArpTimer <= 0) {
+        playChaseNote();
+        chaseArpTimer = 0.42 + Math.random() * 0.35;
+      }
     }
 
     // 4. Consume one-shot sound events queued by simulation.js
@@ -245,7 +427,7 @@ export function createAudioEngine() {
         } else if (ev.type === "chip") {
           playChip();
         } else if (ev.type === "boost") {
-          playImmuneBoost();
+          playAttackGlitch();
         }
       }
       state.soundEvents.length = 0;
