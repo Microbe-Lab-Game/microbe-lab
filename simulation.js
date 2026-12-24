@@ -2,7 +2,8 @@
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
  *       enemy scaling, proportional chipping/edible threshold, enzyme
- *       swarm particles, immune boost, and in-place phagocytosis.
+ *       swarm particles, smooth under-cell blur alpha, varied flagella,
+ *       immune boost, and in-place phagocytosis.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
  *       zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
@@ -17,12 +18,26 @@ function randomPointInCircle(maxRadius) {
   };
 }
 
-function createFlagellum(anchorOffset, segments = 12) {
+function createFlagellum(anchorOffset, index = 0, segments = 15) {
   const nodes = [];
   for (let i = 0; i < segments; i++) {
-    nodes.push({ x: 0, y: i * 4 });
+    nodes.push({ x: 0, y: i * 4.5 });
   }
-  return { anchorOffset, nodes };
+  // Deterministic per-flagellum variation (no flickering frame-to-frame)
+  const lengthVars = [1.35, 1.75, 1.2, 1.6, 1.45];
+  const widthVars = [1.45, 1.15, 1.75, 1.0, 1.3];
+  const freqVars = [1.0, 0.78, 1.22, 0.88, 1.12];
+  const ampVars = [1.0, 1.28, 0.85, 1.15, 1.08];
+
+  const v = index % lengthVars.length;
+  return {
+    anchorOffset,
+    lengthMult: lengthVars[v],
+    baseWidth: widthVars[v],
+    beatFreqMult: freqVars[v],
+    beatAmpMult: ampVars[v],
+    nodes,
+  };
 }
 
 function createEnzymes(count = 6) {
@@ -67,7 +82,7 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
     radius,
     phase: Math.random() * Math.PI * 2,
     wobbleSpeed: 2.0 + Math.random() * 2.2,
-    underCell: false,
+    underCellAlpha: 0,
   };
 }
 
@@ -111,8 +126,8 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     chipCooldown: 0,
     hitFlash: 0,
     phase: Math.random() * Math.PI * 2,
-    underCell: false,
-    flagella: [createFlagellum(-0.22, 10), createFlagellum(0.22, 10)],
+    underCellAlpha: 0,
+    flagella: [createFlagellum(-0.22, 0, 10), createFlagellum(0.22, 1, 10)],
   };
 }
 
@@ -237,7 +252,7 @@ export function createInitialState(config) {
       digesting: [],
       membraneOffsets: new Array(player.membranePoints).fill(0),
       membraneVel: new Array(player.membranePoints).fill(0),
-      flagella: [createFlagellum(-0.22, 12), createFlagellum(0.22, 12)],
+      flagella: [createFlagellum(-0.22, 0, 15), createFlagellum(0.22, 1, 15)],
     },
     foods,
     enemies,
@@ -358,7 +373,7 @@ export function updateSimulation(state, input, config, dt) {
   while (p.flagella.length < desiredFlagella) {
     const idx = p.flagella.length;
     const spread = idx === 2 ? 0 : idx === 3 ? -0.44 : 0.44;
-    const flag = createFlagellum(spread, 12);
+    const flag = createFlagellum(spread, idx, 15);
     const backX = -Math.cos(p.heading);
     const backY = -Math.sin(p.heading);
     const perpX = -backY;
@@ -387,7 +402,14 @@ export function updateSimulation(state, input, config, dt) {
     const nx = dx / dist;
     const ny = dy / dist;
 
-    e.underCell = e.state === "edible" && dist < p.radius;
+    // Smooth 0..1 transition as an edible enemy crosses the player membrane
+    if (e.state === "edible") {
+      const band = Math.max(8, e.radius * 1.4);
+      const raw = (p.radius + band * 0.5 - dist) / band;
+      e.underCellAlpha = Math.max(0, Math.min(1, raw));
+    } else {
+      e.underCellAlpha = 0;
+    }
 
     if (e.targetRadius <= edibleThreshold) {
       e.state = "edible";
@@ -566,7 +588,11 @@ export function updateSimulation(state, input, config, dt) {
     const dx = f.x - p.x;
     const dy = f.y - p.y;
     const dist = Math.hypot(dx, dy);
-    f.underCell = dist < p.radius;
+
+    // Smooth 0..1 transition as food crosses the player membrane
+    const foodBand = Math.max(10, f.radius * 2.2);
+    const rawUnder = (p.radius + foodBand * 0.5 - dist) / foodBand;
+    f.underCellAlpha = Math.max(0, Math.min(1, rawUnder));
 
     const activeCount = p.digesting.length + p.engulfing.length;
     if (activeCount < p.maxStomachs && dist <= grabLimit + f.radius * 0.4) {
@@ -637,7 +663,6 @@ export function updateSimulation(state, input, config, dt) {
     v.angle += dt * 0.35;
     v.radius = v.initialRadius * Math.max(0, 1 - v.progress * 0.85);
 
-    // Advance swarming enzymes around the digesting prey
     if (v.enzymes) {
       for (const ez of v.enzymes) {
         ez.angle += ez.speed * dt;
@@ -689,7 +714,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // Physics-driven flexible player flagella chains
+  // Physics-driven flexible player flagella chains (varied lengths & beat rhythms)
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
@@ -701,7 +726,11 @@ export function updateSimulation(state, input, config, dt) {
   for (let f = 0; f < p.flagella.length; f++) {
     const flag = p.flagella[f];
     const nodes = flag.nodes;
-    const phaseShift = f * Math.PI * 0.65;
+    const phaseShift = f * Math.PI * 0.72;
+
+    const flagSegLen = segLen * (flag.lengthMult ?? 1.35);
+    const flagFreq = beatFreq * (flag.beatFreqMult ?? 1.0);
+    const flagAmp = beatAmp * (flag.beatAmpMult ?? 1.0);
 
     const sideOffset = flag.anchorOffset * p.radius;
     nodes[0].x = p.x + backX * (p.radius * 0.88) + perpX * sideOffset;
@@ -712,14 +741,14 @@ export function updateSimulation(state, input, config, dt) {
       const curr = nodes[i];
       const t = i / (nodes.length - 1);
 
-      const wave = Math.sin(t * 5.0 - state.time * beatFreq + phaseShift) * beatAmp * t;
+      const wave = Math.sin(t * 5.2 - state.time * flagFreq + phaseShift) * flagAmp * t;
       curr.x += (perpX * wave + backX * (0.4 + p.speedRatio * 1.2)) * dt * 28;
       curr.y += (perpY * wave + backY * (0.4 + p.speedRatio * 1.2)) * dt * 28;
 
       const dx = curr.x - prev.x;
       const dy = curr.y - prev.y;
       const dist = Math.hypot(dx, dy) || 0.0001;
-      const scale = segLen / dist;
+      const scale = flagSegLen / dist;
       curr.x = prev.x + dx * scale;
       curr.y = prev.y + dy * scale;
     }
