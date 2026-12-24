@@ -1,10 +1,11 @@
 /**
  * input.js
- * WHAT: Handles touch and mouse steering relative to the screen center.
- * HOW:  Tracks pointer down/move/up events on the canvas and outputs a
- *       simple state object: `{ active, dirX, dirY }`.
- * WHY:  Isolating input here keeps browser events completely out of
- *       `simulation.js`, making controls easy to tweak or swap later.
+ * WHAT: Floating-origin virtual joystick input for touch and mouse.
+ * HOW:  Wherever the player first touches becomes `homeX, homeY`. Dragging
+ *       away from home outputs a normalized `{ active, dirX, dirY }` vector
+ *       with intensity scaled by distance from home. Lifting resets home.
+ * WHY:  Feels effortless on both phones and large tablets—you never have to
+ *       reach toward the center of the screen to steer.
  */
 
 export function createInputHandler(canvas) {
@@ -12,29 +13,32 @@ export function createInputHandler(canvas) {
     active: false,
     dirX: 0,
     dirY: 0,
+    // Optional anchor coordinates exposed in case we want to draw a subtle ring later
+    homeX: 0,
+    homeY: 0,
+    currX: 0,
+    currY: 0,
   };
 
   let activePointerId = null;
+  const maxDragRadius = 85; // Distance in px from "home" for 100% thrust
+  const deadZone = 6;       // Tiny dead-zone to prevent resting finger jitter
 
-  // Convert a screen position into a normalized direction vector from screen center
   function updateDirection(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
+    input.currX = clientX;
+    input.currY = clientY;
 
-    const dx = clientX - centerX;
-    const dy = clientY - centerY;
+    const dx = clientX - input.homeX;
+    const dy = clientY - input.homeY;
     const dist = Math.hypot(dx, dy);
 
-    // Small dead-zone in the exact center so the cell doesn't jitter
-    if (dist < 10) {
+    if (dist < deadZone) {
       input.dirX = 0;
       input.dirY = 0;
       return;
     }
 
-    // Clamp intensity smoothly from 0..1 within the first 120px from center
-    const intensity = Math.min(1, dist / 120);
+    const intensity = Math.min(1, dist / maxDragRadius);
     input.dirX = (dx / dist) * intensity;
     input.dirY = (dy / dist) * intensity;
   }
@@ -43,7 +47,12 @@ export function createInputHandler(canvas) {
     if (activePointerId !== null) return;
     activePointerId = e.pointerId;
     input.active = true;
-    updateDirection(e.clientX, e.clientY);
+    input.homeX = e.clientX;
+    input.homeY = e.clientY;
+    input.currX = e.clientX;
+    input.currY = e.clientY;
+    input.dirX = 0;
+    input.dirY = 0;
   }
 
   function onPointerMove(e) {
