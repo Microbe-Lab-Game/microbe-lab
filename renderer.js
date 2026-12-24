@@ -3,18 +3,16 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1A).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
  *       Petri dish rim, double-walled soft-body player cell with propulsive
- *       cilia and trailing flagella, and eyepiece vignette using `config.theme`.
+ *       cilia and physics-driven flagella chains, and eyepiece vignette.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
 
-// Compute the world-space vertices of the player's deformable circular membrane
 function getMembranePoints(player, pCfg) {
   const count = pCfg.membranePoints;
   const offsets = player.membraneOffsets;
   const pts = [];
 
-  // Elongate gently along the heading vector when moving fast
   const stretch = player.speedRatio * pCfg.stretchFactor;
   const cosH = Math.cos(player.heading);
   const sinH = Math.sin(player.heading);
@@ -23,19 +21,15 @@ function getMembranePoints(player, pCfg) {
     const theta = (i / count) * Math.PI * 2;
     const r = player.radius * (1 + offsets[i]);
 
-    // Base circular point relative to cell center
     const lx = Math.cos(theta) * r;
     const ly = Math.sin(theta) * r;
 
-    // Project into heading-aligned space to apply subtle velocity stretch
     const along = lx * cosH + ly * sinH;
     const perp = -lx * sinH + ly * cosH;
 
-    // Slightly lengthen front/back and gently narrow sides
     const stretchedAlong = along * (1 + stretch);
     const stretchedPerp = perp * (1 - stretch * 0.38);
 
-    // Rotate back to world coordinates
     pts.push({
       x: player.x + stretchedAlong * cosH - stretchedPerp * sinH,
       y: player.y + stretchedAlong * sinH + stretchedPerp * cosH,
@@ -45,7 +39,6 @@ function getMembranePoints(player, pCfg) {
   return pts;
 }
 
-// Create an inset copy of the membrane points for the inner bacterial wall
 function getInsetPoints(pts, centerX, centerY, insetPx) {
   return pts.map((pt) => {
     const dx = pt.x - centerX;
@@ -60,7 +53,6 @@ function getInsetPoints(pts, centerX, centerY, insetPx) {
   });
 }
 
-// Trace a smooth closed organic loop through the membrane points using midpoints
 function traceSmoothClosedLoop(ctx, pts) {
   const len = pts.length;
   if (len < 3) return;
@@ -81,7 +73,6 @@ function traceSmoothClosedLoop(ctx, pts) {
   ctx.closePath();
 }
 
-// Draw one parallax debris layer relative to the camera position and depth
 function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   const halfW = viewW / 2;
   const halfH = viewH / 2;
@@ -93,7 +84,6 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
     const screenX = halfW + (pt.x - camera.x * layer.depth) * zoom;
     const screenY = halfH + (pt.y - camera.y * layer.depth) * zoom;
 
-    // Skip particles that are safely off-screen
     if (screenX < -20 || screenX > viewW + 20 || screenY < -20 || screenY > viewH + 20) {
       continue;
     }
@@ -107,62 +97,42 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   ctx.globalAlpha = 1;
 }
 
-// Draw a pair of trailing undulating flagella anchored to the rear of the cell
-function drawTrailingFlagella(ctx, player, time, theme) {
-  const speed = player.speedRatio;
-  const backX = -Math.cos(player.heading);
-  const backY = -Math.sin(player.heading);
-  const perpX = -backY;
-  const perpY = backX;
-
-  // Beat frequency and amplitude scale up noticeably with swimming speed
-  const beatFreq = 6 + speed * 16;
-  const baseAmp = 2.6 + speed * 4.8;
-  const flagLen = player.radius * (0.95 + speed * 0.45);
-  const segments = 14;
-
-  // Two subtle filaments tucked slightly left/right of the rear centerline
-  const anchors = [-0.22, 0.22];
-
+// Render the physics-driven flexible flagella chains with smooth curves
+function drawTrailingFlagella(ctx, player, theme) {
   ctx.strokeStyle = theme.cellCiliaStroke;
   ctx.lineWidth = 1.25;
   ctx.lineCap = "round";
+  ctx.lineJoin = "round";
 
-  for (let a = 0; a < anchors.length; a++) {
-    const sideOffset = anchors[a] * player.radius;
-    const phaseShift = a * Math.PI * 0.85;
-
-    const startX = player.x + backX * (player.radius * 0.92) + perpX * sideOffset;
-    const startY = player.y + backY * (player.radius * 0.92) + perpY * sideOffset;
+  for (const flag of player.flagella) {
+    const nodes = flag.nodes;
+    if (nodes.length < 3) continue;
 
     ctx.beginPath();
-    ctx.moveTo(startX, startY);
+    ctx.moveTo(nodes[0].x, nodes[0].y);
 
-    for (let s = 1; s <= segments; s++) {
-      const t = s / segments; // 0 at membrane, 1 at tail tip
-      const dist = t * flagLen;
-      // Traveling sine wave that grows toward the tip
-      const wave = Math.sin(t * 5.2 - time * beatFreq + phaseShift) * baseAmp * t;
-      const fx = startX + backX * dist + perpX * wave;
-      const fy = startY + backY * dist + perpY * wave;
-      ctx.lineTo(fx, fy);
+    for (let i = 1; i < nodes.length - 1; i++) {
+      const midX = (nodes[i].x + nodes[i + 1].x) / 2;
+      const midY = (nodes[i].y + nodes[i + 1].y) / 2;
+      ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, midX, midY);
     }
 
+    const last = nodes[nodes.length - 1];
+    ctx.lineTo(last.x, last.y);
     ctx.stroke();
   }
 }
 
-// Draw the single-cell bacterium with double wall and propulsive cilia
 function drawPlayerCell(ctx, state, config) {
   const { player, time } = state;
   const { player: pCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
 
-  // 1. Trailing propulsive flagella behind the cell
-  drawTrailingFlagella(ctx, player, time, theme);
+  // 1. Physics-driven trailing flagella
+  drawTrailingFlagella(ctx, player, theme);
 
-  // 2. Functional outer cilia with a traveling rowing wave swept backward
+  // 2. Functional outer cilia with traveling metachronal wave
   const backX = -Math.cos(player.heading);
   const backY = -Math.sin(player.heading);
   const beatSpeed = 5 + speed * 14;
@@ -182,20 +152,15 @@ function drawPlayerCell(ctx, state, config) {
     const nx = dx / len;
     const ny = dy / len;
 
-    // Tangent vector running around the membrane for sweeping stroke
     const tx = -ny;
     const ty = nx;
-
-    // Check whether this cilium is on the "left" or "right" side relative to heading
     const sideDot = tx * backX + ty * backY;
     const sweepSign = sideDot >= 0 ? 1 : -1;
 
-    // Traveling metachronal wave along the cell sides
     const wave = Math.sin(time * beatSpeed - i * 0.55);
     const strokeSweep = sweepSign * (0.35 + speed * 0.75) * (0.65 + wave * 0.45);
     const ciliaLen = 5.5 + wave * (1.4 + speed * 1.6);
 
-    // Tip curves gently backward so the cilia visually look like they push fluid
     const midX = pt.x + nx * (ciliaLen * 0.55) + tx * (strokeSweep * 2.1);
     const midY = pt.y + ny * (ciliaLen * 0.55) + ty * (strokeSweep * 2.1);
     const tipX = pt.x + nx * ciliaLen + tx * (strokeSweep * 4.2) + backX * (speed * 2.2);
@@ -206,7 +171,7 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Continuous translucent cytoplasm fill inside outer membrane
+  // 3. Continuous translucent cytoplasm fill
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
     player.x - player.radius * 0.15,
@@ -226,7 +191,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // 5. Tightly spaced inner membrane wall (periplasmic double-wall effect)
+  // 5. Tightly spaced inner membrane wall
   const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
@@ -236,7 +201,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // 6. Subtle internal vacuoles (soft translucent rings)
+  // 6. Subtle internal vacuoles
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
@@ -266,7 +231,7 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // 8. Prominent glowing central nucleus (slightly forward along heading)
+  // 8. Prominent glowing central nucleus
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
   const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
   const nucR = player.radius * 0.28;
@@ -282,7 +247,6 @@ function drawPlayerCell(ctx, state, config) {
   ctx.fill();
 }
 
-// Main frame render function
 export function renderFrame(ctx, viewW, viewH, state, config) {
   const { camera, layers } = state;
   const { world, theme } = config;
@@ -321,7 +285,6 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
 
-  // Petri dish outer glass rim
   ctx.strokeStyle = theme.dishRimGlow;
   ctx.lineWidth = 18;
   ctx.beginPath();
@@ -334,7 +297,6 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Player single-cell protozoan
   drawPlayerCell(ctx, state, config);
 
   ctx.restore();
