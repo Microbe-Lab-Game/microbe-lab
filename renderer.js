@@ -1,9 +1,10 @@
 /**
  * renderer.js
- * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1A).
+ * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
- *       Petri dish rim, double-walled soft-body player cell with propulsive
- *       cilia and physics-driven flagella chains, and eyepiece vignette.
+ *       drifting food microbes, Petri dish rim, double-walled soft-body player
+ *       cell with propulsive cilia, physics-driven flagella chains, visible
+ *       digesting food vacuoles, and eyepiece vignette.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -95,6 +96,37 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   }
 
   ctx.globalAlpha = 1;
+}
+
+// Draw drifting glowing amber/gold food microbes around the Petri dish
+function drawFoodMicrobes(ctx, foods, time, theme) {
+  for (const f of foods) {
+    const pulse = 1 + Math.sin(time * f.wobbleSpeed + f.phase) * 0.08;
+    const r = f.radius * pulse;
+
+    // Soft outer dark-field halo
+    const grad = ctx.createRadialGradient(f.x, f.y, r * 0.1, f.x, f.y, r * 2.1);
+    grad.addColorStop(0, theme.foodGlow);
+    grad.addColorStop(1, "rgba(235, 175, 80, 0)");
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner glowing nutrient body
+    ctx.fillStyle = theme.foodCore;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp outer rim
+    ctx.strokeStyle = theme.foodStroke;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
 
 // Render the physics-driven flexible flagella chains with smooth curves
@@ -216,7 +248,34 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // 7. Tiny drifting internal cytoplasmic granules
+  // 7. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
+  for (const d of player.digesting) {
+    const dist = d.dist * player.radius;
+    const dx = player.x + Math.cos(d.angle) * dist;
+    const dy = player.y + Math.sin(d.angle) * dist;
+    const alpha = Math.max(0.15, 1 - d.progress * 0.85);
+    const pulse = 1 + Math.sin(time * 4 + d.phase) * 0.06;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Surrounding digestive vacuole ring
+    ctx.strokeStyle = theme.digestVacuoleRing;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(dx, dy, (d.radius + 3.2) * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Shrinking food microbe core
+    ctx.fillStyle = theme.foodCore;
+    ctx.beginPath();
+    ctx.arc(dx, dy, Math.max(1, d.radius * 0.72), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // 8. Tiny drifting internal cytoplasmic granules
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
@@ -231,7 +290,7 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // 8. Prominent glowing central nucleus
+  // 9. Prominent glowing central nucleus
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
   const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
   const nucR = player.radius * 0.28;
@@ -248,7 +307,7 @@ function drawPlayerCell(ctx, state, config) {
 }
 
 export function renderFrame(ctx, viewW, viewH, state, config) {
-  const { camera, layers } = state;
+  const { camera, layers, foods, time } = state;
   const { world, theme } = config;
 
   // 1. Dark-field radial microscope background
@@ -279,7 +338,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
     }
   }
 
-  // 4. World-space camera transform for Petri dish rim & player cell
+  // 4. World-space camera transform for Petri dish rim, food & player cell
   ctx.save();
   ctx.translate(viewW / 2, viewH / 2);
   ctx.scale(camera.zoom, camera.zoom);
@@ -297,6 +356,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
   ctx.stroke();
 
+  drawFoodMicrobes(ctx, foods, time, theme);
   drawPlayerCell(ctx, state, config);
 
   ctx.restore();
