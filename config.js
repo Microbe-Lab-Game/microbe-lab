@@ -18,17 +18,11 @@ export const CONFIG = {
 
   // Microscope magnification ladder & discrete step-zoom settings
   microscope: {
-    // Available real-world objective magnifications from highest to lowest
     magnifications: [800, 400, 200, 100, 50, 20, 10],
-    // Level theme starting point (0 = x800 Virus, 2 = x200 Parasite, etc.)
-    startMagIndex: 2,          // Default: x200
-    // Lowest index allowed to zoom out to (e.g., 6 = x10)
+    startMagIndex: 2,          // Default: x200 (0 = x800 Virus, 2 = x200 Parasite)
     maxZoomOutIndex: 6,
-    // Relative world zoom factor per step down in magnification
     zoomRatioPerStep: 0.68,
-    // Diameter growth multiplier that triggers a zoom-out step
     zoomOutTriggerRatio: 1.55,
-    // Diameter shrink multiplier (below tier baseline) that zooms back in
     zoomInTriggerRatio: 0.82,
     zoomSmoothing: 4.5,
   },
@@ -43,8 +37,8 @@ export const CONFIG = {
     baseRadius: 40,
     minRadius: 24,
     maxRadius: 190,
-    maxSpeed: 280,
-    acceleration: 610,
+    maxSpeed: 360,             // Snappier cruising & dodge speed
+    acceleration: 820,
     drag: 2.8,
     membranePoints: 32,
     stretchFactor: 0.26,
@@ -54,9 +48,9 @@ export const CONFIG = {
     // Immune response retreat boost when chipped by a larger cell
     immuneBoostDuration: 1.15,
     immuneBoostMultiplier: 1.55,
-    hitCooldown: 1.35,
-    knockbackSpeed: 240,
-    damageRadiusLoss: 5.5,
+    hitCooldown: 1.25,
+    knockbackSpeed: 260,
+    damageRadiusLoss: 6.0,
   },
 
   // Phagocytosis, pseudopod reach, stomach limit & digestion tuning
@@ -64,29 +58,30 @@ export const CONFIG = {
     count: 70,
     minRadius: 5.5,
     maxRadius: 11.5,
-    driftSpeed: 16,
+    driftSpeed: 18,
     grabRange: 30,
-    engulfDuration: 0.78,
+    engulfDuration: 0.72,
     digestDuration: 4.2,
     baseStomachs: 1,
     growthPerMass: 0.095,
   },
 
-  // Other cell microbes (same aesthetic as player, varied sizes/colors)
+  // Other cell microbes (weighted toward bigger threats for real challenge)
   enemies: {
-    count: 9,
+    count: 12,
     minRadius: 22,             // Smaller cells you can chip down & eat
-    maxRadius: 72,             // Larger cells that can chip away at you
+    maxRadius: 78,             // Larger predators that hunt you
+    largerSpawnChance: 0.60,   // ~60% spawn larger than the player's current size
     edibleRadius: 16,          // Once chipped below this, they can be engulfed
-    chipDamage: 5.5,           // Radius lost per bump by the smaller cell
-    chipCooldown: 0.55,        // Brief spacing between consecutive chips
-    patrolSpeed: 42,           // Much calmer cruising speed
-    chaseSpeed: 115,           // Slower & fairer hunting speed
-    fleeSpeed: 105,            // Smaller cells try to drift away when chipped
-    acceleration: 190,
-    detectRange: 250,
-    loseRange: 380,
-    knockbackSpeed: 190,
+    chipDamage: 6.0,           // Radius lost per bump by the smaller cell
+    chipCooldown: 0.55,
+    patrolSpeed: 68,           // Brisker ambient cruising
+    chaseSpeed: 185,           // Real threat, still slower than player's 360 maxSpeed
+    fleeSpeed: 155,
+    acceleration: 310,
+    detectRange: 290,
+    loseRange: 440,
+    knockbackSpeed: 210,
   },
 
   // 3-layer parallax ambient debris for dark-field depth-of-field
