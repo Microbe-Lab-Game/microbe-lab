@@ -1,14 +1,50 @@
 /**
  * renderer.js
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
- * HOW:  Draws the dark-field microscope background, subtle calibrated zoom grid,
- *       3-layer parallax debris, zoom-compensated food microbes, Petri dish rim,
- *       and a continuous double-walled cell with smooth non-folding engulfment,
- *       progressive flagella, bean-shaped mitochondria, folded ER ribbons,
- *       and eyepiece vignette.
+ * HOW:  Draws the deep indigo-black dark-field pond-water microscope view,
+ *       calibrated zoom grid, soft bokeh depth-of-field parallax debris,
+ *       undulating background Spirostomum strands, zoom-compensated food
+ *       microbes, Petri dish rim, and a continuous double-walled cell with
+ *       procedural mottled cytoplasm texture, varied tapering flagella,
+ *       mitochondria, folded ER ribbons, and varied digesting vacuole hues.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
+
+// Cached procedural cytoplasm stipple pattern (generated once at startup)
+let cytoplasmPattern = null;
+
+function getCytoplasmPattern(ctx) {
+  if (cytoplasmPattern) return cytoplasmPattern;
+
+  const tile = document.createElement("canvas");
+  tile.width = 96;
+  tile.height = 96;
+  const tctx = tile.getContext("2d");
+
+  // Deterministic pseudo-random mottling so cytoplasm looks organically textured
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * tile.width;
+    const y = rand() * tile.height;
+    const r = 0.7 + rand() * 2.1;
+    const alpha = 0.03 + rand() * 0.07;
+    tctx.fillStyle = rand() > 0.35
+      ? `rgba(170, 230, 245, ${alpha})`
+      : `rgba(110, 200, 175, ${alpha * 0.9})`;
+    tctx.beginPath();
+    tctx.arc(x, y, r, 0, Math.PI * 2);
+    tctx.fill();
+  }
+
+  cytoplasmPattern = ctx.createPattern(tile, "repeat");
+  return cytoplasmPattern;
+}
 
 function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -48,9 +84,6 @@ function getBaseMembranePoint(player, pCfg, theta) {
 }
 
 // Build the continuous double-walled membrane loop.
-// Uses a strictly outward-monotonic polar bulge that relaxes smoothly to 0
-// *before* the food crosses inside, so the wall never folds over itself or
-// creates a flat geometric chord across the cell.
 function getMembranePoints(player, pCfg) {
   const drawCount = 64;
   const pts = [];
@@ -64,29 +97,25 @@ function getMembranePoints(player, pCfg) {
 
     for (const e of player.engulfing) {
       const p = Math.min(1, Math.max(0, e.progress));
-      // Finish the membrane deformation smoothly before the food settles inside
       if (p >= 0.92) continue;
 
       const ad = wrapAngle(theta - e.angle);
       const lobeWidth = 0.65;
       if (Math.abs(ad) >= lobeWidth) continue;
 
-      const u = ad / lobeWidth; // -1..1
+      const u = ad / lobeWidth;
       const bell = Math.cos(u * (Math.PI / 2));
-      const smoothBell = bell * bell; // C1-continuous, 0 slope at edges
+      const smoothBell = bell * bell;
 
-      // Smooth rise-and-relax envelope across 0..0.92
       const env = Math.sin((p / 0.92) * Math.PI);
       const smoothEnv = env * env;
 
       const foodDist = e.dist * player.radius;
-      // Only push outward while food is near or outside the membrane
       const ext = Math.max(0, foodDist + e.radius * 0.7 - player.radius);
       const reach = Math.min(e.radius * 2.1, ext * 0.85 + e.radius * 0.55) * smoothEnv;
 
-      // Gentle rounded center dip to hint at the enveloping pocket without folding
       const dipBell = Math.cos(Math.min(1, Math.abs(u) / 0.48) * (Math.PI / 2));
-      const dip = (p < 0.65 ? dipBell * dipBell * (e.radius * 0.45) * smoothEnv : 0);
+      const dip = p < 0.65 ? dipBell * dipBell * (e.radius * 0.45) * smoothEnv : 0;
 
       const push = (reach - dip) * smoothBell;
       dxTotal += Math.cos(theta) * push;
@@ -102,8 +131,7 @@ function getMembranePoints(player, pCfg) {
   return pts;
 }
 
-// Compute the inner bacterial membrane wall by stepping inward along each
-// vertex's local curve normal (keeps the double wall crisp & parallel).
+// Compute the inner membrane wall by stepping inward along each vertex's normal
 function getInsetPoints(pts, insetPx) {
   const len = pts.length;
   const inner = [];
@@ -149,12 +177,12 @@ function traceSmoothClosedLoop(ctx, pts) {
   ctx.closePath();
 }
 
-// Subtle world-space dark-field microscope rings/grid so zoom-out is unmistakably clear
+// Subtle world-space dark-field microscope rings so zoom-out reads clearly
 function drawMicroscopeScaleGrid(ctx, worldRadius, camera) {
   const ringStep = 240;
   ctx.save();
-  ctx.strokeStyle = "rgba(170, 220, 210, 0.055)";
-  ctx.lineWidth = Math.max(1, 1.1 / camera.zoom);
+  ctx.strokeStyle = "rgba(150, 200, 240, 0.045)";
+  ctx.lineWidth = Math.max(1, 1.05 / camera.zoom);
 
   for (let r = ringStep; r < worldRadius; r += ringStep) {
     ctx.beginPath();
@@ -162,8 +190,7 @@ function drawMicroscopeScaleGrid(ctx, worldRadius, camera) {
     ctx.stroke();
   }
 
-  // Faint radial crosshair axes through dish center
-  ctx.strokeStyle = "rgba(170, 220, 210, 0.04)";
+  ctx.strokeStyle = "rgba(150, 200, 240, 0.032)";
   ctx.beginPath();
   ctx.moveTo(-worldRadius, 0);
   ctx.lineTo(worldRadius, 0);
@@ -174,25 +201,80 @@ function drawMicroscopeScaleGrid(ctx, worldRadius, camera) {
   ctx.restore();
 }
 
-function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
+// Purely decorative, softly blurred worm-like background Spirostomum strands
+function drawAmbientStrands(ctx, time, camera, viewW, viewH) {
+  const strands = [
+    { x: -320, y: -180, len: 135, angle: 0.4, speed: 0.65, phase: 0.2 },
+    { x: 410, y: 260, len: 160, angle: 2.3, speed: 0.52, phase: 1.9 },
+    { x: -190, y: 420, len: 115, angle: -0.9, speed: 0.78, phase: 3.7 },
+  ];
+
   const halfW = viewW / 2;
   const halfH = viewH / 2;
   const zoom = camera.zoom;
 
-  ctx.fillStyle = layer.color;
+  ctx.save();
+  ctx.strokeStyle = "rgba(115, 165, 205, 0.10)";
+  ctx.lineCap = "round";
+
+  for (const s of strands) {
+    const cx = halfW + (s.x - camera.x * 0.42) * zoom;
+    const cy = halfH + (s.y - camera.y * 0.42) * zoom;
+    if (cx < -220 || cx > viewW + 220 || cy < -220 || cy > viewH + 220) continue;
+
+    ctx.lineWidth = Math.max(2, 5.5 * zoom);
+    ctx.beginPath();
+    const segs = 10;
+    const dx = Math.cos(s.angle);
+    const dy = Math.sin(s.angle);
+    const px = -dy;
+    const py = dx;
+
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs - 0.5;
+      const sway = Math.sin(t * 5.2 + time * s.speed + s.phase) * 14 * zoom;
+      const x = cx + dx * (t * s.len * zoom) + px * sway;
+      const y = cy + dy * (t * s.len * zoom) + py * sway;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// Soft depth-of-field bokeh parallax rendering (radial falloff on out-of-focus layers)
+function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
+  const halfW = viewW / 2;
+  const halfH = viewH / 2;
+  const zoom = camera.zoom;
+  const isBlurred = layer.depth < 1 || layer.depth > 1;
 
   for (const pt of layer.particles) {
     const screenX = halfW + (pt.x - camera.x * layer.depth) * zoom;
     const screenY = halfH + (pt.y - camera.y * layer.depth) * zoom;
+    const r = Math.max(0.8, pt.radius * zoom);
 
-    if (screenX < -20 || screenX > viewW + 20 || screenY < -20 || screenY > viewH + 20) {
+    if (screenX < -30 || screenX > viewW + 30 || screenY < -30 || screenY > viewH + 30) {
       continue;
     }
 
     ctx.globalAlpha = pt.alpha;
-    ctx.beginPath();
-    ctx.arc(screenX, screenY, Math.max(0.8, pt.radius * zoom), 0, Math.PI * 2);
-    ctx.fill();
+    if (isBlurred && r > 2.2) {
+      const grad = ctx.createRadialGradient(screenX, screenY, r * 0.1, screenX, screenY, r * 1.45);
+      grad.addColorStop(0, layer.color);
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(screenX, screenY, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = layer.color;
+      ctx.beginPath();
+      ctx.arc(screenX, screenY, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.globalAlpha = 1;
@@ -200,17 +282,16 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
 
 function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom = 1) {
   const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
-  // Enforce a minimum screen-space size so food never collapses into 1px specks on zoom-out
   const minWorldRadius = 3.2 / Math.max(0.45, zoom);
   const r = Math.max(minWorldRadius, radius * pulse);
 
-  const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * 2.1);
+  const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * 2.2);
   grad.addColorStop(0, theme.foodGlow);
-  grad.addColorStop(1, "rgba(235, 175, 80, 0)");
+  grad.addColorStop(1, "rgba(228, 165, 72, 0)");
 
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(x, y, r * 2.1, 0, Math.PI * 2);
+  ctx.arc(x, y, r * 2.2, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = theme.foodCore;
@@ -231,38 +312,54 @@ function drawFoodMicrobes(ctx, foods, time, theme, zoom) {
   }
 }
 
+// Render flagella with natural variation in length, base thickness, and taper
 function drawTrailingFlagella(ctx, player, theme) {
+  // Deterministic per-flagellum variation so they never look like carbon copies
+  const lengthScales = [1.0, 0.74, 1.18, 0.86, 0.65];
+  const baseWidths = [1.55, 1.15, 1.70, 1.05, 0.92];
+  const alphas = [0.46, 0.34, 0.50, 0.32, 0.28];
+
+  ctx.save();
   ctx.strokeStyle = theme.cellCiliaStroke;
-  ctx.lineWidth = 1.25;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  for (const flag of player.flagella) {
-    const nodes = flag.nodes;
+  for (let f = 0; f < player.flagella.length; f++) {
+    const nodes = player.flagella[f].nodes;
     if (nodes.length < 3) continue;
 
-    ctx.beginPath();
-    ctx.moveTo(nodes[0].x, nodes[0].y);
+    const lenScale = lengthScales[f % lengthScales.length];
+    const startW = baseWidths[f % baseWidths.length];
+    const alpha = alphas[f % alphas.length];
 
-    for (let i = 1; i < nodes.length - 1; i++) {
-      const midX = (nodes[i].x + nodes[i + 1].x) / 2;
-      const midY = (nodes[i].y + nodes[i + 1].y) / 2;
-      ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, midX, midY);
+    // Effective segment count controlled by lengthScale (keeps tip organic)
+    const activeNodes = Math.max(4, Math.round(nodes.length * Math.min(1, lenScale)));
+
+    ctx.globalAlpha = alpha;
+
+    for (let i = 0; i < activeNodes - 1; i++) {
+      const t = i / (activeNodes - 1);
+      // Taper gently from base thickness down to a fine whip tip
+      ctx.lineWidth = Math.max(0.45, startW * (1 - t * 0.72));
+
+      const p0 = nodes[i];
+      const p1 = nodes[i + 1];
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
     }
-
-    const last = nodes[nodes.length - 1];
-    ctx.lineTo(last.x, last.y);
-    ctx.stroke();
   }
+
+  ctx.restore();
 }
 
-// Draw bean-shaped mitochondria organelles unlocked as the cell grows
 function drawMitochondria(ctx, player, time, theme) {
   if (!player.mitochondria) return;
 
   ctx.save();
   ctx.strokeStyle = theme.vacuoleStroke;
-  ctx.fillStyle = "rgba(180, 240, 225, 0.14)";
+  ctx.fillStyle = "rgba(155, 225, 240, 0.14)";
   ctx.lineWidth = 1;
 
   for (const m of player.mitochondria) {
@@ -276,18 +373,16 @@ function drawMitochondria(ctx, player, time, theme) {
     const rot = m.rot + time * 0.1;
 
     ctx.save();
-    ctx.globalAlpha = fade * 0.72;
+    ctx.globalAlpha = fade * 0.74;
     ctx.translate(mx, my);
     ctx.rotate(rot);
 
-    // Outer bean capsule
     ctx.beginPath();
     ctx.ellipse(0, 0, m.length * 0.5, m.width * 0.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Inner cristae squiggle
-    ctx.globalAlpha = fade * 0.45;
+    ctx.globalAlpha = fade * 0.48;
     ctx.beginPath();
     ctx.moveTo(-m.length * 0.28, 0);
     ctx.quadraticCurveTo(-m.length * 0.1, -m.width * 0.28, 0, 0);
@@ -300,13 +395,12 @@ function drawMitochondria(ctx, player, time, theme) {
   ctx.restore();
 }
 
-// Faint folded endoplasmic-reticulum ribbons hugging the nucleus as complexity grows
 function drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme) {
   if (player.growthProgress < 0.2) return;
   const fade = Math.min(1, (player.growthProgress - 0.2) / 0.3);
 
   ctx.save();
-  ctx.globalAlpha = fade * 0.32;
+  ctx.globalAlpha = fade * 0.34;
   ctx.strokeStyle = theme.cellMembraneStroke;
   ctx.lineWidth = 1;
   ctx.lineCap = "round";
@@ -315,9 +409,8 @@ function drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme) {
   for (let i = 0; i < arcs; i++) {
     const r = nucR * (1.55 + i * 0.35);
     const start = player.heading + i * 1.9 + Math.sin(time * 0.5 + i) * 0.12;
-    const span = 1.65;
     ctx.beginPath();
-    ctx.arc(nucX, nucY, r, start, start + span);
+    ctx.arc(nucX, nucY, r, start, start + 1.65);
     ctx.stroke();
   }
 
@@ -335,7 +428,7 @@ function drawPlayerCell(ctx, state, config) {
   if (activeCount < player.maxStomachs) {
     ctx.save();
     ctx.strokeStyle = theme.cellCiliaStroke;
-    ctx.globalAlpha = 0.22;
+    ctx.globalAlpha = 0.20;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 8]);
     ctx.beginPath();
@@ -344,7 +437,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // 1. Physics-driven trailing flagella (grows from 2 -> 5 with cell size)
+  // 1. Varied tapering flagella
   drawTrailingFlagella(ctx, player, theme);
 
   // 2. Functional outer cilia with traveling metachronal wave
@@ -407,7 +500,7 @@ function drawPlayerCell(ctx, state, config) {
     }
   }
 
-  // 4. Continuous translucent cytoplasm fill
+  // 4. Translucent cytoplasm fill + mottled procedural stipple texture
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
     player.x - player.radius * 0.15,
@@ -422,22 +515,38 @@ function drawPlayerCell(ctx, state, config) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // 5. Outer membrane wall
+  // Clip organic stipple pattern inside the membrane
+  const pattern = getCytoplasmPattern(ctx);
+  if (pattern) {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = pattern;
+    ctx.fillRect(
+      player.x - player.radius * 1.8,
+      player.y - player.radius * 1.8,
+      player.radius * 3.6,
+      player.radius * 3.6
+    );
+    ctx.restore();
+  }
+
+  // 5. Crisp Fresnel-like outer membrane rim
+  traceSmoothClosedLoop(ctx, pts);
   ctx.strokeStyle = theme.cellMembraneStroke;
-  ctx.lineWidth = 1.25;
+  ctx.lineWidth = 1.35;
   ctx.stroke();
 
-  // 6. Tightly spaced inner membrane wall (normal-based inset, stays silky smooth!)
+  // 6. Tightly spaced inner membrane wall
   const innerPts = getInsetPoints(pts, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
-  ctx.globalAlpha = 0.55;
+  ctx.globalAlpha = 0.48;
   ctx.strokeStyle = theme.cellMembraneStroke;
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 0.85;
   ctx.stroke();
   ctx.restore();
 
-  // 7. Subtle internal structural vacuoles (more unlock as cell grows)
+  // 7. Structural vacuoles
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
@@ -453,16 +562,19 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // 8. Bean-shaped mitochondria unlocked with growth
+  // 8. Bean-shaped mitochondria
   drawMitochondria(ctx, player, time, theme);
 
-  // 9. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
-  for (const d of player.digesting) {
+  // 9. Varied-hue engulfed food vacuoles slowly dissolving inside
+  const digestHues = theme.digestHues || [theme.foodCore];
+  for (let i = 0; i < player.digesting.length; i++) {
+    const d = player.digesting[i];
     const dist = d.dist * player.radius;
     const dx = player.x + Math.cos(d.angle) * dist;
     const dy = player.y + Math.sin(d.angle) * dist;
-    const alpha = Math.max(0.15, 1 - d.progress * 0.85);
+    const alpha = Math.max(0.18, 1 - d.progress * 0.82);
     const pulse = 1 + Math.sin(time * 4 + d.phase) * 0.06;
+    const hueIndex = Math.floor(d.phase * 10) % digestHues.length;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -473,7 +585,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.arc(dx, dy, (d.radius + 3.2) * pulse, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = theme.foodCore;
+    ctx.fillStyle = digestHues[hueIndex];
     ctx.beginPath();
     ctx.arc(dx, dy, Math.max(1, d.radius * 0.72), 0, Math.PI * 2);
     ctx.fill();
@@ -481,7 +593,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // 10. Tiny drifting internal cytoplasmic granules (more unlock as cell grows)
+  // 10. Drifting cytoplasmic granules
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     if (player.growthProgress < (g.unlockAt || 0)) continue;
@@ -504,14 +616,14 @@ function drawPlayerCell(ctx, state, config) {
 
   drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme);
 
-  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
+  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.45);
   nucGrad.addColorStop(0, theme.nucleusCore);
   nucGrad.addColorStop(0.55, theme.nucleusGlow);
-  nucGrad.addColorStop(1, "rgba(180, 245, 235, 0)");
+  nucGrad.addColorStop(1, "rgba(170, 238, 255, 0)");
 
   ctx.fillStyle = nucGrad;
   ctx.beginPath();
-  ctx.arc(nucX, nucY, nucR * 1.4, 0, Math.PI * 2);
+  ctx.arc(nucX, nucY, nucR * 1.45, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -519,7 +631,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   const { camera, layers, foods, time } = state;
   const { world, theme } = config;
 
-  // 1. Dark-field radial microscope background
+  // 1. Deep indigo-black dark-field microscope background
   const bgGrad = ctx.createRadialGradient(
     viewW / 2,
     viewH / 2,
@@ -533,12 +645,13 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  // 2. Deep background parallax layer (depth < 1)
+  // 2. Deep background parallax layer + softly blurred Spirostomum strands
   for (const layer of layers) {
     if (layer.depth < 1) {
       drawParallaxLayer(ctx, layer, camera, viewW, viewH);
     }
   }
+  drawAmbientStrands(ctx, time, camera, viewW, viewH);
 
   // 3. Focal-plane parallax layer (depth === 1)
   for (const layer of layers) {
@@ -572,14 +685,14 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
 
   ctx.restore();
 
-  // 5. Foreground bokeh parallax layer (depth > 1)
+  // 5. Foreground soft bokeh parallax layer (depth > 1)
   for (const layer of layers) {
     if (layer.depth > 1) {
       drawParallaxLayer(ctx, layer, camera, viewW, viewH);
     }
   }
 
-  // 6. Subtle circular microscope eyepiece vignette
+  // 6. Circular microscope eyepiece vignette
   const outerR = Math.hypot(viewW, viewH) * 0.56;
   const vigGrad = ctx.createRadialGradient(
     viewW / 2,
