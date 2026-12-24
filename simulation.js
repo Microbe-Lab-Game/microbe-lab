@@ -1,9 +1,10 @@
 /**
  * simulation.js
- * WHAT: Pure physics, world state, and update loop for Microbe Lab (Slice 1B).
+ * WHAT: Pure physics, world state, and update loop for Microbe Lab (Slice 1B+).
  * HOW:  Updates player position, velocity, spring-damped soft-body membrane
- *       with volume-preserving wall squish, physics-driven flagella chains,
- *       drifting food microbes, phagocytosis, visible digestion vacuoles,
+ *       with volume-preserving wall squish and pseudopod reach lobes,
+ *       physics-driven flagella chains, drifting food microbes, grab-range
+ *       phagocytosis, stomach capacity limits, visible digestion vacuoles,
  *       incremental growth, camera zoom-out, and ambient parallax debris.
  * WHY:  Keeping ZERO `document`, `window`, or `canvas` references here makes
  *       the core simulation completely portable, predictable, and easy to test.
@@ -59,10 +60,17 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
   };
 }
 
+// Helper: shortest signed angle difference in [-PI, PI]
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 export function createInitialState(config) {
   const { world, player, food: foodCfg, parallaxLayers, camera } = config;
 
-  // Internal drifting granules & vacuoles
+  // Internal drifting granules & structural vacuoles
   const granules = [];
   for (let i = 0; i < 14; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -130,9 +138,11 @@ export function createInitialState(config) {
       radius: player.baseRadius,
       targetRadius: player.baseRadius,
       speedRatio: 0,
+      maxStomachs: foodCfg.baseStomachs, // Dynamically grows with camera zoom-out milestones
       granules,
       vacuoles,
-      digesting: [], // Active engulfed food vacuoles slowly dissolving
+      engulfing: [], // Food currently being reached for / pulled in by pseudopods
+      digesting: [], // Active engulfed food vacuoles slowly dissolving inside
       membraneOffsets: new Array(player.membranePoints).fill(0),
       membraneVel: new Array(player.membranePoints).fill(0),
       flagella: [createFlagellum(-0.22, 12), createFlagellum(0.22, 12)],
@@ -176,9 +186,7 @@ export function updateSimulation(state, input, config, dt) {
   // Smoothly turn heading toward velocity
   if (speed > 8) {
     const targetHeading = Math.atan2(p.vy, p.vx);
-    let diff = targetHeading - p.heading;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
+    const diff = wrapAngle(targetHeading - p.heading);
     p.heading += diff * Math.min(1, dt * 8.5);
   }
 
@@ -215,11 +223,18 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 6. Update drifting food microbes & check phagocytosis collisions
+  // 6. Compute current stomach capacity from zoom-out milestones
+  const zoomLost = Math.max(0, cCfg.baseZoom - state.camera.zoom);
+  const bonusStomachs = Math.floor(zoomLost / fCfg.zoomStepPerStomach);
+  p.maxStomachs = fCfg.baseStomachs + bonusStomachs;
+
+  // 7. Update drifting food microbes & initiate pseudopod grab if stomach has room
+  const grabLimit = p.radius + fCfg.grabRange;
+
   for (let i = state.foods.length - 1; i >= 0; i--) {
     const f = state.foods[i];
 
-    // Gentle random Brownian-like drift
+    // Gentle ambient drift
     f.x += f.vx * dt;
     f.y += f.vy * dt;
 
@@ -238,40 +253,28 @@ export function updateSimulation(state, input, config, dt) {
       }
     }
 
-    // Check if the player cell can engulf this food microbe
-    if (p.digesting.length < fCfg.maxDigesting) {
+    // Check if the player has a free stomach slot and food is within grabRange
+    const activeCount = p.digesting.length + p.engulfing.length;
+    if (activeCount < p.maxStomachs) {
       const dx = f.x - p.x;
       const dy = f.y - p.y;
       const dist = Math.hypot(dx, dy);
 
-      if (dist < p.radius + f.radius * 0.55) {
-        // Compute relative position inside the cell for visible digestion
+      if (dist <= grabLimit + f.radius * 0.4) {
         const angle = Math.atan2(dy, dx);
-        const relDist = Math.min(0.62, dist / Math.max(p.radius, 1));
+        const startRelDist = dist / Math.max(p.radius, 1);
 
-        p.digesting.push({
+        // Move food from free-floating dish into active pseudopod engulfment
+        p.engulfing.push({
           angle,
-          dist: relDist,
-          initialRadius: f.radius,
+          startDist: startRelDist,
+          dist: startRelDist,
           radius: f.radius,
-          progress: 0, // 0 = freshly engulfed, 1 = fully digested
-          phase: Math.random() * Math.PI * 2,
+          progress: 0, // 0 = reaching out, 1 = pulled inside cytoplasm
+          phase: f.phase,
           mass: f.radius * f.radius * 0.14,
         });
 
-        // Subtle membrane dimple impulse at the engulfment point
-        const count = pCfg.membranePoints;
-        for (let m = 0; m < count; m++) {
-          const theta = (m / count) * Math.PI * 2;
-          let ad = theta - angle;
-          while (ad > Math.PI) ad -= Math.PI * 2;
-          while (ad < -Math.PI) ad += Math.PI * 2;
-          if (Math.abs(ad) < 0.75) {
-            p.membraneVel[m] -= Math.cos(ad) * 1.4;
-          }
-        }
-
-        // Remove eaten food microbe and respawn a fresh one elsewhere
         state.foods.splice(i, 1);
       }
     }
@@ -282,18 +285,53 @@ export function updateSimulation(state, input, config, dt) {
     state.foods.push(createFoodMicrobe(world, fCfg, p.radius * 3.5, p.x, p.y));
   }
 
-  // 7. Digest engulfed food vacuoles and grow the player cell incrementally
+  // 8. Advance active pseudopod engulfment (stretch membrane out, pull food in)
+  for (let i = p.engulfing.length - 1; i >= 0; i--) {
+    const e = p.engulfing[i];
+    e.progress += dt / fCfg.engulfDuration;
+
+    // Ease-in-out curve so the arm smoothly grabs and retracts the microbe inside
+    const t = Math.min(1, e.progress);
+    const smoothT = t * t * (3 - 2 * t);
+    const targetInsideDist = 0.52;
+    e.dist = e.startDist + (targetInsideDist - e.startDist) * smoothT;
+
+    if (e.progress >= 1) {
+      // Transition cleanly into an internal digesting food vacuole
+      p.digesting.push({
+        angle: e.angle,
+        dist: targetInsideDist,
+        initialRadius: e.radius,
+        radius: e.radius,
+        progress: 0,
+        phase: e.phase,
+        mass: e.mass,
+      });
+
+      // Soft rebound kick as the membrane pinches shut
+      const count = pCfg.membranePoints;
+      for (let m = 0; m < count; m++) {
+        const theta = (m / count) * Math.PI * 2;
+        const ad = wrapAngle(theta - e.angle);
+        if (Math.abs(ad) < 0.7) {
+          p.membraneVel[m] -= Math.cos(ad) * 1.1;
+        }
+      }
+
+      p.engulfing.splice(i, 1);
+    }
+  }
+
+  // 9. Digest engulfed food vacuoles and grow the player cell incrementally
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
     v.progress += dt / fCfg.digestDuration;
 
-    // Gradually drift inward toward the center cytoplasm while dissolving
     v.dist = Math.max(0.18, v.dist - dt * 0.08);
     v.angle += dt * 0.35;
     v.radius = v.initialRadius * Math.max(0, 1 - v.progress * 0.85);
 
-    // Apply incremental biomass growth as the vacuole breaks down
     const deltaProgress = Math.min(1, v.progress) - prevProgress;
     if (deltaProgress > 0 && p.targetRadius < pCfg.maxRadius) {
       p.targetRadius = Math.min(
@@ -310,7 +348,7 @@ export function updateSimulation(state, input, config, dt) {
   // Smoothly interpolate visible cell radius toward targetRadius
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 3.2);
 
-  // 8. Spring-damped squishy soft-body membrane (volume-preserving bulge)
+  // 10. Spring-damped squishy soft-body membrane (volume-preserving wall + pseudopod arms)
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -323,11 +361,22 @@ export function updateSimulation(state, input, config, dt) {
 
     let targetOffset = wave;
 
-    if (wallDist < p.radius + 40) {
-      let angleDiff = theta - wallNormalAngle;
-      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+    // Stretch outward into a pseudopod lobe toward any food being engulfed
+    for (const e of p.engulfing) {
+      const ad = wrapAngle(theta - e.angle);
+      if (Math.abs(ad) < 0.65) {
+        // Bell-curve lobe centered on the food's angle
+        const lobeProfile = Math.cos((ad / 0.65) * (Math.PI / 2));
+        // Reach peak extension quickly, then retract smoothly as the food enters
+        const reachEnvelope = Math.sin(Math.min(1, e.progress) * Math.PI);
+        const reachNeeded = Math.max(0, e.dist - 0.88);
+        targetOffset += lobeProfile * lobeProfile * (reachNeeded + 0.14 * reachEnvelope);
+      }
+    }
 
+    // Petri dish wall squish & volume-preserving side bulge
+    if (wallDist < p.radius + 40) {
+      const angleDiff = wrapAngle(theta - wallNormalAngle);
       const cosDiff = Math.cos(angleDiff);
       const proximity = Math.max(wallCompression, Math.max(0, 1 - (wallDist - p.radius * 0.7) / 40));
 
@@ -346,7 +395,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // 9. Physics-driven flexible flagella chains
+  // 11. Physics-driven flexible flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
@@ -382,7 +431,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 10. Smooth camera follow & progressive zoom-out as cell grows
+  // 12. Smooth camera follow & progressive zoom-out as cell grows
   const camLerp = 1 - Math.exp(-cCfg.smoothing * dt);
   state.camera.x += (p.x - state.camera.x) * camLerp;
   state.camera.y += (p.y - state.camera.y) * camLerp;
@@ -395,7 +444,7 @@ export function updateSimulation(state, input, config, dt) {
   const zoomLerp = 1 - Math.exp(-cCfg.zoomSmoothing * dt);
   state.camera.zoom += (targetZoom - state.camera.zoom) * zoomLerp;
 
-  // 11. Gently drift ambient parallax debris
+  // 13. Gently drift ambient parallax debris
   for (const layer of state.layers) {
     const r = layer.spread;
     for (const pt of layer.particles) {
