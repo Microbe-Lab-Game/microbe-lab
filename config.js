@@ -1,11 +1,11 @@
 /**
  * config.js
  * WHAT: Single source of truth for all game settings, physics constants,
- *       camera behavior, food/phagocytosis tuning, parallax layers, and theme.
+ *       camera behavior, pseudopod phagocytosis, stomach limits, and theme.
  * HOW:  Exported as a plain JavaScript object (`CONFIG`) imported by the
  *       simulation and renderer.
  * WHY:  Keeping numbers and colors out of the game logic lets us balance
- *       gameplay or swap entire "disease dish" aesthetics in one place.
+ *       gameplay or wire up permanent upgrades in one place.
  */
 
 export const CONFIG = {
@@ -38,14 +38,17 @@ export const CONFIG = {
     ciliaCount: 44,        // Fine outer cilia bristles around the membrane
   },
 
-  // Phagocytosis, food microbes, and visible digestion tuning
+  // Phagocytosis, pseudopod reach, stomach limit & digestion tuning
   food: {
     count: 65,             // Target number of drifting food microbes in the dish
     minRadius: 5,          // Smallest nutrient speck
     maxRadius: 10.5,       // Largest nutrient speck
     driftSpeed: 18,        // Gentle ambient swimming/drift speed
+    grabRange: 28,         // Extra distance beyond membrane where cell can reach out (upgradeable)
+    engulfDuration: 0.65,  // Seconds it takes the pseudopod to wrap and pull food inside
     digestDuration: 4.5,   // Seconds it takes an engulfed vacuole to dissolve
-    maxDigesting: 10,      // Max simultaneous food vacuoles being digested
+    baseStomachs: 1,       // Starting stomach capacity (upgradeable with +1)
+    zoomStepPerStomach: 0.10, // Gain +1 stomach for every 0.10 zoom-out milestone
     growthPerMass: 0.085,  // How much radius is gained per unit of digested biomass
   },
 
