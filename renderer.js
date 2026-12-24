@@ -4,7 +4,7 @@
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       food microbes & weakened enemies with smooth membrane-crossing blur,
  *       matching-aesthetic enemy cells, player cell with varied tapering
- *       flagella, distinct digesting vacuoles with swarming enzymes,
+ *       flagella, elastic sloshing internals, random Brownian enzyme clouds,
  *       immune boost halo, and microscope magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
@@ -103,7 +103,6 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
 
 function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom, blurAmount = 0) {
   const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
-  // Prevent food from becoming invisible sub-pixel specks when zoomed out
   const r = Math.max(radius * pulse, 3.0 / Math.max(0.25, zoom));
 
   ctx.save();
@@ -184,10 +183,8 @@ function drawEnemyCell(ctx, e, time, theme) {
     });
   }
 
-  // Flagella
   drawTrailingFlagella(ctx, e.flagella, pal.ciliaStroke);
 
-  // Subtle dashed ring if weakened enough to be eaten
   if (e.state === "edible") {
     ctx.save();
     ctx.strokeStyle = pal.membraneStroke;
@@ -200,7 +197,6 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  // Translucent cytoplasm fill
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(e.x - r * 0.15, e.y - r * 0.15, r * 0.1, e.x, e.y, r * 1.25);
   grad.addColorStop(0, pal.coreGlow);
@@ -208,12 +204,10 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Outer membrane wall
   ctx.strokeStyle = e.hitFlash > 0.1 ? "rgba(255, 255, 255, 0.95)" : pal.membraneStroke;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Tightly spaced inner membrane wall (matching player aesthetic)
   const innerPts = getInsetPoints(pts, e.x, e.y, 2.0);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
@@ -223,7 +217,6 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.stroke();
   ctx.restore();
 
-  // Glowing nucleus
   const nucX = e.x + Math.cos(e.heading) * (r * 0.12);
   const nucY = e.y + Math.sin(e.heading) * (r * 0.12);
   const nucR = r * 0.26;
@@ -244,8 +237,9 @@ function drawPlayerCell(ctx, state, config) {
   const { player: pCfg, food: fCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
+  const sloshX = player.internalOffsetX ?? 0;
+  const sloshY = player.internalOffsetY ?? 0;
 
-  // Immune response retreat boost halo
   if (player.immuneBoostTimer > 0) {
     const pulse = 1 + Math.sin(time * 18) * 0.08;
     ctx.save();
@@ -258,7 +252,6 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Subtle grab-range ring when a stomach slot is open
   const activeCount = player.digesting.length + player.engulfing.length;
   if (activeCount < player.maxStomachs) {
     ctx.save();
@@ -272,10 +265,8 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Trailing varied flagella
   drawTrailingFlagella(ctx, player.flagella, theme.cellCiliaStroke);
 
-  // Outer cilia fringe
   const backX = -Math.cos(player.heading);
   const backY = -Math.sin(player.heading);
   const beatSpeed = 5 + speed * 14;
@@ -309,19 +300,34 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Food / weakened enemies being engulfed
+  // Food / weakened enemies being fluidly absorbed (uses relative 2D rx/ry with inertia)
   for (const e of player.engulfing) {
-    const dist = e.dist * player.radius;
-    const ex = player.x + Math.cos(e.angle) * dist;
-    const ey = player.y + Math.sin(e.angle) * dist;
-    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom, 0);
+    const ex = player.x + (e.rx ?? Math.cos(e.angle) * e.dist * player.radius);
+    const ey = player.y + (e.ry ?? Math.sin(e.angle) * e.dist * player.radius);
+    if (e.kind === "enemy") {
+      const pal = theme.enemyPalettes[(e.paletteIndex ?? 0) % theme.enemyPalettes.length];
+      ctx.save();
+      ctx.fillStyle = pal.coreGlow;
+      ctx.strokeStyle = pal.membraneStroke;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(ex, ey, Math.max(2, e.radius * 0.85), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = pal.nucleusCore;
+      ctx.beginPath();
+      ctx.arc(ex, ey, Math.max(1, e.radius * 0.28), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom, 0);
+    }
   }
 
-  // Cytoplasm fill
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
-    player.x - player.radius * 0.15,
-    player.y - player.radius * 0.15,
+    player.x - player.radius * 0.15 + sloshX * 0.5,
+    player.y - player.radius * 0.15 + sloshY * 0.5,
     player.radius * 0.1,
     player.x,
     player.y,
@@ -332,13 +338,11 @@ function drawPlayerCell(ctx, state, config) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Outer membrane wall (brief flash when chipped)
   ctx.strokeStyle =
     player.hitFlash > 0.1 ? "rgba(255, 160, 140, 0.95)" : theme.cellMembraneStroke;
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // Tightly spaced inner membrane wall
   const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
@@ -348,30 +352,35 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // Internal vacuoles
+  // Internal vacuoles (react to elastic cytoplasmic inertia)
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
     if (v.unlockAt > player.growthProgress && state.microscope.magIndex === config.microscope.startMagIndex) continue;
     const angle = v.angle + time * 0.08;
     const dist = v.dist * player.radius;
+    const s = v.slosh ?? 0.85;
     ctx.beginPath();
-    ctx.arc(player.x + Math.cos(angle) * dist, player.y + Math.sin(angle) * dist, v.radius, 0, Math.PI * 2);
+    ctx.arc(
+      player.x + Math.cos(angle) * dist + sloshX * s,
+      player.y + Math.sin(angle) * dist + sloshY * s,
+      v.radius,
+      0,
+      Math.PI * 2
+    );
     ctx.stroke();
   }
 
-  // Digesting vacuoles (enemies stay visually distinct + swarming enzymes)
+  // Digesting vacuoles (relative 2D rx/ry with inertia + random Brownian enzyme clouds)
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
-    const dist = d.dist * player.radius;
-    const dx = player.x + Math.cos(d.angle) * dist;
-    const dy = player.y + Math.sin(d.angle) * dist;
+    const dx = player.x + (d.rx ?? Math.cos(d.angle) * d.dist * player.radius);
+    const dy = player.y + (d.ry ?? Math.sin(d.angle) * d.dist * player.radius);
     const alpha = Math.max(0.18, 1 - d.progress * 0.82);
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Outer vacuole bubble
     ctx.strokeStyle = theme.digestVacuoleRing;
     ctx.lineWidth = 1.1;
     ctx.beginPath();
@@ -379,7 +388,6 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
 
     if (d.kind === "enemy") {
-      // Keep enemy's original palette & mini nucleus so it looks distinct from food
       const pal = theme.enemyPalettes[d.paletteIndex % theme.enemyPalettes.length];
       ctx.fillStyle = pal.coreGlow;
       ctx.strokeStyle = pal.membraneStroke;
@@ -400,13 +408,14 @@ function drawPlayerCell(ctx, state, config) {
       ctx.fill();
     }
 
-    // Tiny glowing enzymes swarming around & into the digesting prey
+    // Irregular Brownian enzyme swarm around & inside the digesting prey
     if (d.enzymes) {
+      const cloudR = d.radius + 3.8;
       ctx.fillStyle = theme.enzymeColor || "rgba(180, 255, 230, 0.95)";
       for (const ez of d.enzymes) {
-        const orbitR = (d.radius + 2.4) * ez.orbitMult * (0.78 + 0.22 * Math.sin(time * 7 + ez.phase));
-        const ex = dx + Math.cos(ez.angle) * orbitR;
-        const ey = dy + Math.sin(ez.angle) * orbitR;
+        const ex = dx + ez.ox * cloudR;
+        const ey = dy + ez.oy * cloudR;
+        ctx.globalAlpha = alpha * (ez.alpha ?? 0.85);
         ctx.beginPath();
         ctx.arc(ex, ey, ez.size, 0, Math.PI * 2);
         ctx.fill();
@@ -416,21 +425,28 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Cytoplasmic granules
+  // Cytoplasmic granules (react to elastic inertia)
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
     const dist = g.dist * player.radius;
+    const s = g.slosh ?? 0.9;
     ctx.globalAlpha = g.alpha;
     ctx.beginPath();
-    ctx.arc(player.x + Math.cos(angle) * dist, player.y + Math.sin(angle) * dist, g.radius, 0, Math.PI * 2);
+    ctx.arc(
+      player.x + Math.cos(angle) * dist + sloshX * s,
+      player.y + Math.sin(angle) * dist + sloshY * s,
+      g.radius,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  // Glowing nucleus
-  const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
-  const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
+  // Glowing nucleus (leads gently with heading + lags softly with elastic inertia)
+  const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14) + sloshX * 0.7;
+  const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14) + sloshY * 0.7;
   const nucR = player.radius * 0.28;
   const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
   nucGrad.addColorStop(0, theme.nucleusCore);
@@ -449,7 +465,6 @@ function drawHUD(ctx, viewW, viewH, state) {
   ctx.font = "500 12px system-ui, -apple-system, sans-serif";
   ctx.fillStyle = "rgba(215, 238, 255, 0.78)";
 
-  // Top-left: Growth progress toward next zoom-out trigger
   const barX = 16;
   const barY = 34;
   const barW = 110;
@@ -460,7 +475,6 @@ function drawHUD(ctx, viewW, viewH, state) {
   ctx.fillStyle = "rgba(125, 230, 240, 0.85)";
   ctx.fillRect(barX, barY, barW * player.growthProgress, barH);
 
-  // Bottom-left: Stomach capacity pips
   const activeCount = player.digesting.length + player.engulfing.length;
   const pipY = viewH - 22;
   ctx.fillStyle = "rgba(215, 238, 255, 0.72)";
@@ -478,7 +492,6 @@ function drawHUD(ctx, viewW, viewH, state) {
     }
   }
 
-  // Bottom-right: Real Microscope Objective Magnification readout
   const magText = `x${scope.magnification}`;
   ctx.textAlign = "right";
   ctx.font = scope.transitionPulse > 0.1
@@ -496,7 +509,6 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   const { camera, layers, foods, enemies, time } = state;
   const { world, theme } = config;
 
-  // 1. Dark-field radial background
   const bgGrad = ctx.createRadialGradient(
     viewW / 2, viewH / 2, Math.min(viewW, viewH) * 0.05,
     viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.72
@@ -506,18 +518,15 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  // 2. Deep & focal parallax layers
   for (const layer of layers) {
     if (layer.depth <= 1) drawParallaxLayer(ctx, layer, camera, viewW, viewH);
   }
 
-  // 3. World-space camera transform
   ctx.save();
   ctx.translate(viewW / 2, viewH / 2);
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
 
-  // Subtle concentric microscope reference rings so zoom-out steps feel obvious
   ctx.strokeStyle = "rgba(165, 215, 250, 0.06)";
   ctx.lineWidth = 1.5 / Math.max(0.2, camera.zoom);
   for (let r = 300; r <= world.radius; r += 300) {
@@ -526,7 +535,6 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
     ctx.stroke();
   }
 
-  // Dish rim
   ctx.strokeStyle = theme.dishRimGlow;
   ctx.lineWidth = 18;
   ctx.beginPath();
@@ -539,7 +547,6 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Food, enemies, and player
   for (const f of foods) {
     drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme, camera.zoom, f.underCellAlpha ?? 0);
   }
@@ -550,12 +557,10 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
 
   ctx.restore();
 
-  // 4. Foreground bokeh parallax
   for (const layer of layers) {
     if (layer.depth > 1) drawParallaxLayer(ctx, layer, camera, viewW, viewH);
   }
 
-  // 5. Eyepiece vignette
   const outerR = Math.hypot(viewW, viewH) * 0.56;
   const vigGrad = ctx.createRadialGradient(
     viewW / 2, viewH / 2, Math.min(viewW, viewH) * 0.36,
@@ -566,6 +571,5 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.fillStyle = vigGrad;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  // 6. Microscope HUD
   drawHUD(ctx, viewW, viewH, state);
 }
