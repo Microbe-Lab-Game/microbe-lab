@@ -144,3 +144,4 @@ function drawPlayerCell(ctx, state, config) {
   // 4. Subtle internal vacuoles (soft translucent rings)
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth
+}
