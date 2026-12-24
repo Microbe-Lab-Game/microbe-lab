@@ -5,10 +5,11 @@
  *       elastic bouncing, INDEPENDENT per-organelle spring inertia for BOTH
  *       player and enemy cells, organic spring-driven engulfment with bouncy
  *       membrane snap-back, random Brownian enzyme swarms, smooth under-cell
- *       blur alpha, and varied flagella.
+ *       blur alpha, varied flagella, and pure sound-event queueing.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
  *       zero DOM or Canvas references.
- * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
+ * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering
+ *       and audio.
  */
 
 function randomPointInCircle(maxRadius) {
@@ -382,6 +383,7 @@ export function createInitialState(config) {
       zoom: camera.baseZoom,
     },
     layers,
+    soundEvents: [],
   };
 }
 
@@ -712,6 +714,7 @@ export function updateSimulation(state, input, config, dt) {
         e.vy -= ny * eCfg.knockbackSpeed;
         p.vx += nx * 70;
         p.vy += ny * 70;
+        state.soundEvents.push({ type: "chip" });
       } else if (e.radius > p.radius && p.hitCooldown <= 0) {
         const playerLoss = p.targetRadius * (pCfg.damageRadiusLoss ?? 0.11);
         p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - playerLoss);
@@ -720,6 +723,7 @@ export function updateSimulation(state, input, config, dt) {
         p.hitFlash = 1.0;
         p.vx += nx * pCfg.knockbackSpeed;
         p.vy += ny * pCfg.knockbackSpeed;
+        state.soundEvents.push({ type: "boost" });
       }
     }
   }
@@ -743,20 +747,17 @@ export function updateSimulation(state, input, config, dt) {
         const ny = dy / dist;
         const overlap = minDist - dist;
 
-        // Weight pushback by cell area (r^2) so larger cells budge slightly less
         const mA = a.radius * a.radius;
         const mB = b.radius * b.radius;
         const totalM = mA + mB;
         const shareA = mB / totalM;
         const shareB = mA / totalM;
 
-        // Separate positions cleanly
         a.x -= nx * overlap * shareA;
         a.y -= ny * overlap * shareA;
         b.x += nx * overlap * shareB;
         b.y += ny * overlap * shareB;
 
-        // Soft elastic bounce impulse along collision normal
         const rvx = b.vx - a.vx;
         const rvy = b.vy - a.vy;
         const velAlongNormal = rvx * nx + rvy * ny;
@@ -882,15 +883,18 @@ export function updateSimulation(state, input, config, dt) {
         enzymes: createEnzymes(e.kind === "enemy" ? 9 : 5),
       });
 
-      // Bouncy elastic recoil impulse around the pinch point so the cell
-      // membrane wobbles like jelly instead of snapping flat linearly
+      state.soundEvents.push({
+        type: "plop",
+        isEnemy: e.kind === "enemy",
+        sizeRatio: e.radius / 8,
+      });
+
       const count = pCfg.membranePoints;
       for (let m = 0; m < count; m++) {
         const theta = (m / count) * Math.PI * 2;
         const ad = wrapAngle(theta - e.angle);
         const absAd = Math.abs(ad);
         if (absAd < 0.95) {
-          // Center rebounds outward/inward, flanks counter-flex slightly
           const wave = Math.cos((absAd / 0.95) * Math.PI * 1.5);
           p.membraneVel[m] -= wave * 2.4;
         }
@@ -991,7 +995,7 @@ export function updateSimulation(state, input, config, dt) {
     }
 
     const stiffness = 92;
-    const damping = 6.2; // Lower damping lets the membrane visibly bounce & settle like jelly
+    const damping = 6.2;
     const force = (targetOffset - p.membraneOffsets[i]) * stiffness;
     p.membraneVel[i] += force * dt;
     p.membraneVel[i] *= Math.max(0, 1 - damping * dt);
