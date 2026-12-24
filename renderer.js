@@ -4,8 +4,8 @@
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       food microbes & weakened enemies with smooth membrane-crossing blur,
  *       matching-aesthetic enemy cells, player cell with varied tapering
- *       flagella, elastic sloshing internals, random Brownian enzyme clouds,
- *       immune boost halo, and microscope magnification HUD.
+ *       flagella, INDEPENDENTLY sloshing organelles (each with its own weight),
+ *       random Brownian enzyme clouds, immune boost halo, and magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -237,8 +237,8 @@ function drawPlayerCell(ctx, state, config) {
   const { player: pCfg, food: fCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
-  const sloshX = player.internalOffsetX ?? 0;
-  const sloshY = player.internalOffsetY ?? 0;
+  const glowX = player.internalOffsetX ?? 0;
+  const glowY = player.internalOffsetY ?? 0;
 
   if (player.immuneBoostTimer > 0) {
     const pulse = 1 + Math.sin(time * 18) * 0.08;
@@ -300,7 +300,7 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Food / weakened enemies being fluidly absorbed (uses relative 2D rx/ry with inertia)
+  // Food / weakened enemies being fluidly absorbed
   for (const e of player.engulfing) {
     const ex = player.x + (e.rx ?? Math.cos(e.angle) * e.dist * player.radius);
     const ey = player.y + (e.ry ?? Math.sin(e.angle) * e.dist * player.radius);
@@ -326,8 +326,8 @@ function drawPlayerCell(ctx, state, config) {
 
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
-    player.x - player.radius * 0.15 + sloshX * 0.5,
-    player.y - player.radius * 0.15 + sloshY * 0.5,
+    player.x - player.radius * 0.15 + glowX * 0.5,
+    player.y - player.radius * 0.15 + glowY * 0.5,
     player.radius * 0.1,
     player.x,
     player.y,
@@ -352,18 +352,17 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // Internal vacuoles (react to elastic cytoplasmic inertia)
+  // Internal vacuoles (each uses its own independent ox/oy inertia)
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
     if (v.unlockAt > player.growthProgress && state.microscope.magIndex === config.microscope.startMagIndex) continue;
     const angle = v.angle + time * 0.08;
     const dist = v.dist * player.radius;
-    const s = v.slosh ?? 0.85;
     ctx.beginPath();
     ctx.arc(
-      player.x + Math.cos(angle) * dist + sloshX * s,
-      player.y + Math.sin(angle) * dist + sloshY * s,
+      player.x + Math.cos(angle) * dist + (v.ox ?? 0),
+      player.y + Math.sin(angle) * dist + (v.oy ?? 0),
       v.radius,
       0,
       Math.PI * 2
@@ -371,7 +370,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // Digesting vacuoles (relative 2D rx/ry with inertia + random Brownian enzyme clouds)
+  // Digesting vacuoles (relative 2D rx/ry + random Brownian enzyme clouds)
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
     const dx = player.x + (d.rx ?? Math.cos(d.angle) * d.dist * player.radius);
@@ -408,7 +407,6 @@ function drawPlayerCell(ctx, state, config) {
       ctx.fill();
     }
 
-    // Irregular Brownian enzyme swarm around & inside the digesting prey
     if (d.enzymes) {
       const cloudR = d.radius + 3.8;
       ctx.fillStyle = theme.enzymeColor || "rgba(180, 255, 230, 0.95)";
@@ -425,17 +423,16 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Cytoplasmic granules (react to elastic inertia)
+  // Cytoplasmic granules (each uses its own independent ox/oy inertia)
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
     const dist = g.dist * player.radius;
-    const s = g.slosh ?? 0.9;
     ctx.globalAlpha = g.alpha;
     ctx.beginPath();
     ctx.arc(
-      player.x + Math.cos(angle) * dist + sloshX * s,
-      player.y + Math.sin(angle) * dist + sloshY * s,
+      player.x + Math.cos(angle) * dist + (g.ox ?? 0),
+      player.y + Math.sin(angle) * dist + (g.oy ?? 0),
       g.radius,
       0,
       Math.PI * 2
@@ -444,9 +441,11 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // Glowing nucleus (leads gently with heading + lags softly with elastic inertia)
-  const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14) + sloshX * 0.7;
-  const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14) + sloshY * 0.7;
+  // Glowing nucleus (uses its own heavy independent ox/oy inertia)
+  const nucOffX = player.nucleus ? player.nucleus.ox : 0;
+  const nucOffY = player.nucleus ? player.nucleus.oy : 0;
+  const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14) + nucOffX;
+  const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14) + nucOffY;
   const nucR = player.radius * 0.28;
   const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
   nucGrad.addColorStop(0, theme.nucleusCore);
