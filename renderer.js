@@ -1,10 +1,11 @@
 /**
  * renderer.js
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
- * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
- *       drifting food microbes, Petri dish rim, and a continuous double-walled
- *       membrane using normal-based insetting and a true 2D food-locked
- *       pseudopod bay (the membrane and food share the exact same motion curve).
+ * HOW:  Draws the dark-field microscope background, subtle calibrated zoom grid,
+ *       3-layer parallax debris, zoom-compensated food microbes, Petri dish rim,
+ *       and a continuous double-walled cell with smooth non-folding engulfment,
+ *       progressive flagella, bean-shaped mitochondria, folded ER ribbons,
+ *       and eyepiece vignette.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -46,125 +47,63 @@ function getBaseMembranePoint(player, pCfg, theta) {
   };
 }
 
-// Single shared motion state for an active engulfment so the membrane pocket
-// and the food microbe are 100% locked together from start to finish.
-function getEngulfGeometry(player, e) {
-  const p = Math.min(1, Math.max(0, e.progress));
-  const cosE = Math.cos(e.angle);
-  const sinE = Math.sin(e.angle);
-
-  // Smoothly draw the food straight into the cytoplasm on one continuous curve
-  const glideT = p * p * (3 - 2 * p);
-  const foodDist = (e.startDist + (0.52 - e.startDist) * glideT) * player.radius;
-  const foodX = player.x + cosE * foodDist;
-  const foodY = player.y + sinE * foodDist;
-
-  // One smooth open-to-closed envelope for the pseudopod arms wrapping the food:
-  // Peaks around mid-grab (0.45..0.55) so the arms clearly hug the microbe,
-  // then seamlessly relaxes as the pocket sinks inside the main cell body.
-  const envelope = Math.sin(p * Math.PI);
-  const wrapAmount = Math.pow(Math.max(0, envelope), 0.65);
-
-  return { p, cosE, sinE, foodDist, foodX, foodY, wrapAmount };
-}
-
-// Build the continuous 2D membrane loop, splicing a true rounded U-shaped cup
-// centered directly on each engulfed food microbe's coordinates.
+// Build the continuous double-walled membrane loop.
+// Uses a strictly outward-monotonic polar bulge that relaxes smoothly to 0
+// *before* the food crosses inside, so the wall never folds over itself or
+// creates a flat geometric chord across the cell.
 function getMembranePoints(player, pCfg) {
   const drawCount = 64;
   const pts = [];
-  const halfStep = Math.PI / drawCount;
-
-  // Track which engulfments we've already spliced so each one inserts once
-  const spliced = new Set();
 
   for (let i = 0; i < drawCount; i++) {
     const theta = (i / drawCount) * Math.PI * 2;
+    const base = getBaseMembranePoint(player, pCfg, theta);
 
-    // Check if this angle lies inside the shoulder wedge of an active engulfment
-    let hitEngulf = null;
+    let dxTotal = 0;
+    let dyTotal = 0;
+
     for (const e of player.engulfing) {
-      const ad = Math.abs(wrapAngle(theta - e.angle));
-      const wedge = 0.56;
-      if (ad < wedge) {
-        hitEngulf = e;
-        break;
-      }
+      const p = Math.min(1, Math.max(0, e.progress));
+      // Finish the membrane deformation smoothly before the food settles inside
+      if (p >= 0.92) continue;
+
+      const ad = wrapAngle(theta - e.angle);
+      const lobeWidth = 0.65;
+      if (Math.abs(ad) >= lobeWidth) continue;
+
+      const u = ad / lobeWidth; // -1..1
+      const bell = Math.cos(u * (Math.PI / 2));
+      const smoothBell = bell * bell; // C1-continuous, 0 slope at edges
+
+      // Smooth rise-and-relax envelope across 0..0.92
+      const env = Math.sin((p / 0.92) * Math.PI);
+      const smoothEnv = env * env;
+
+      const foodDist = e.dist * player.radius;
+      // Only push outward while food is near or outside the membrane
+      const ext = Math.max(0, foodDist + e.radius * 0.7 - player.radius);
+      const reach = Math.min(e.radius * 2.1, ext * 0.85 + e.radius * 0.55) * smoothEnv;
+
+      // Gentle rounded center dip to hint at the enveloping pocket without folding
+      const dipBell = Math.cos(Math.min(1, Math.abs(u) / 0.48) * (Math.PI / 2));
+      const dip = (p < 0.65 ? dipBell * dipBell * (e.radius * 0.45) * smoothEnv : 0);
+
+      const push = (reach - dip) * smoothBell;
+      dxTotal += Math.cos(theta) * push;
+      dyTotal += Math.sin(theta) * push;
     }
-
-    if (!hitEngulf) {
-      pts.push(getBaseMembranePoint(player, pCfg, theta));
-      continue;
-    }
-
-    if (spliced.has(hitEngulf)) {
-      // Skip base vertices inside the wedge; the spliced 2D cup replaces them
-      continue;
-    }
-    spliced.add(hitEngulf);
-
-    const e = hitEngulf;
-    const { p, cosE, sinE, foodDist, foodX, foodY, wrapAmount } =
-      getEngulfGeometry(player, e);
-
-    // If the food is already tucked well inside, let the outer wall sit normally
-    if (foodDist <= player.radius * 0.72 && p > 0.78) {
-      pts.push(getBaseMembranePoint(player, pCfg, theta));
-      continue;
-    }
-
-    const backAngle = e.angle + Math.PI;
-    const perpX = -sinE;
-    const perpY = cosE;
-
-    // Clear gap between the food microbe and the wrapping membrane wall
-    const cupR = e.radius + 3.8;
-    const shoulderAngle = 0.56;
-    const baseL = getBaseMembranePoint(player, pCfg, e.angle - shoulderAngle);
-    const baseR = getBaseMembranePoint(player, pCfg, e.angle + shoulderAngle);
-
-    // How far around the food the two rounded arms reach (up to ~160° each side)
-    const maxWrap = Math.PI * 0.88 * wrapAmount;
-
-    // Left shoulder flows tangentially straight onto the outer edge of the cup
-    const leftArmTipAngle = backAngle - maxWrap;
-    const leftRimX = foodX + Math.cos(leftArmTipAngle) * cupR;
-    const leftRimY = foodY + Math.sin(leftArmTipAngle) * cupR;
-
-    pts.push(baseL);
-    pts.push({
-      x: (baseL.x + leftRimX) * 0.5 - perpX * (3.5 * wrapAmount),
-      y: (baseL.y + leftRimY) * 0.5 - perpY * (3.5 * wrapAmount),
-    });
-
-    // Smooth semicircular/U-shaped bay wrapping *behind* and *around* the food
-    const baySteps = 10;
-    for (let s = 0; s <= baySteps; s++) {
-      const t = s / baySteps; // 0 (left tip) -> 0.5 (back of food) -> 1 (right tip)
-      const a = backAngle - maxWrap + t * (maxWrap * 2);
-      pts.push({
-        x: foodX + Math.cos(a) * cupR,
-        y: foodY + Math.sin(a) * cupR,
-      });
-    }
-
-    // Right shoulder flows smoothly back into the main cell membrane
-    const rightArmTipAngle = backAngle + maxWrap;
-    const rightRimX = foodX + Math.cos(rightArmTipAngle) * cupR;
-    const rightRimY = foodY + Math.sin(rightArmTipAngle) * cupR;
 
     pts.push({
-      x: (baseR.x + rightRimX) * 0.5 + perpX * (3.5 * wrapAmount),
-      y: (baseR.y + rightRimY) * 0.5 + perpY * (3.5 * wrapAmount),
+      x: base.x + dxTotal,
+      y: base.y + dyTotal,
     });
-    pts.push(baseR);
   }
 
   return pts;
 }
 
 // Compute the inner bacterial membrane wall by stepping inward along each
-// vertex's local curve normal (keeps the double wall crisp & parallel everywhere).
+// vertex's local curve normal (keeps the double wall crisp & parallel).
 function getInsetPoints(pts, insetPx) {
   const len = pts.length;
   const inner = [];
@@ -178,7 +117,6 @@ function getInsetPoints(pts, insetPx) {
     const ty = next.y - prev.y;
     const tLen = Math.hypot(tx, ty) || 1;
 
-    // Inward-pointing unit normal for our CCW loop
     const nx = ty / tLen;
     const ny = -tx / tLen;
 
@@ -211,6 +149,31 @@ function traceSmoothClosedLoop(ctx, pts) {
   ctx.closePath();
 }
 
+// Subtle world-space dark-field microscope rings/grid so zoom-out is unmistakably clear
+function drawMicroscopeScaleGrid(ctx, worldRadius, camera) {
+  const ringStep = 240;
+  ctx.save();
+  ctx.strokeStyle = "rgba(170, 220, 210, 0.055)";
+  ctx.lineWidth = Math.max(1, 1.1 / camera.zoom);
+
+  for (let r = ringStep; r < worldRadius; r += ringStep) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Faint radial crosshair axes through dish center
+  ctx.strokeStyle = "rgba(170, 220, 210, 0.04)";
+  ctx.beginPath();
+  ctx.moveTo(-worldRadius, 0);
+  ctx.lineTo(worldRadius, 0);
+  ctx.moveTo(0, -worldRadius);
+  ctx.lineTo(0, worldRadius);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
   const halfW = viewW / 2;
   const halfH = viewH / 2;
@@ -228,16 +191,18 @@ function drawParallaxLayer(ctx, layer, camera, viewW, viewH) {
 
     ctx.globalAlpha = pt.alpha;
     ctx.beginPath();
-    ctx.arc(screenX, screenY, pt.radius * zoom, 0, Math.PI * 2);
+    ctx.arc(screenX, screenY, Math.max(0.8, pt.radius * zoom), 0, Math.PI * 2);
     ctx.fill();
   }
 
   ctx.globalAlpha = 1;
 }
 
-function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme) {
+function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom = 1) {
   const pulse = 1 + Math.sin(time * wobbleSpeed + phase) * 0.08;
-  const r = radius * pulse;
+  // Enforce a minimum screen-space size so food never collapses into 1px specks on zoom-out
+  const minWorldRadius = 3.2 / Math.max(0.45, zoom);
+  const r = Math.max(minWorldRadius, radius * pulse);
 
   const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * 2.1);
   grad.addColorStop(0, theme.foodGlow);
@@ -260,9 +225,9 @@ function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme) {
   ctx.stroke();
 }
 
-function drawFoodMicrobes(ctx, foods, time, theme) {
+function drawFoodMicrobes(ctx, foods, time, theme, zoom) {
   for (const f of foods) {
-    drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme);
+    drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme, zoom);
   }
 }
 
@@ -291,8 +256,76 @@ function drawTrailingFlagella(ctx, player, theme) {
   }
 }
 
+// Draw bean-shaped mitochondria organelles unlocked as the cell grows
+function drawMitochondria(ctx, player, time, theme) {
+  if (!player.mitochondria) return;
+
+  ctx.save();
+  ctx.strokeStyle = theme.vacuoleStroke;
+  ctx.fillStyle = "rgba(180, 240, 225, 0.14)";
+  ctx.lineWidth = 1;
+
+  for (const m of player.mitochondria) {
+    if (player.growthProgress < m.unlockAt) continue;
+
+    const fade = Math.min(1, (player.growthProgress - m.unlockAt) / 0.15);
+    const angle = m.angle + Math.sin(time * 0.25 + m.phase) * 0.08;
+    const dist = m.dist * player.radius;
+    const mx = player.x + Math.cos(angle) * dist;
+    const my = player.y + Math.sin(angle) * dist;
+    const rot = m.rot + time * 0.1;
+
+    ctx.save();
+    ctx.globalAlpha = fade * 0.72;
+    ctx.translate(mx, my);
+    ctx.rotate(rot);
+
+    // Outer bean capsule
+    ctx.beginPath();
+    ctx.ellipse(0, 0, m.length * 0.5, m.width * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner cristae squiggle
+    ctx.globalAlpha = fade * 0.45;
+    ctx.beginPath();
+    ctx.moveTo(-m.length * 0.28, 0);
+    ctx.quadraticCurveTo(-m.length * 0.1, -m.width * 0.28, 0, 0);
+    ctx.quadraticCurveTo(m.length * 0.1, m.width * 0.28, m.length * 0.28, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// Faint folded endoplasmic-reticulum ribbons hugging the nucleus as complexity grows
+function drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme) {
+  if (player.growthProgress < 0.2) return;
+  const fade = Math.min(1, (player.growthProgress - 0.2) / 0.3);
+
+  ctx.save();
+  ctx.globalAlpha = fade * 0.32;
+  ctx.strokeStyle = theme.cellMembraneStroke;
+  ctx.lineWidth = 1;
+  ctx.lineCap = "round";
+
+  const arcs = Math.min(3, 1 + Math.floor(player.growthProgress * 2.5));
+  for (let i = 0; i < arcs; i++) {
+    const r = nucR * (1.55 + i * 0.35);
+    const start = player.heading + i * 1.9 + Math.sin(time * 0.5 + i) * 0.12;
+    const span = 1.65;
+    ctx.beginPath();
+    ctx.arc(nucX, nucY, r, start, start + span);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawPlayerCell(ctx, state, config) {
-  const { player, time } = state;
+  const { player, time, camera } = state;
   const { player: pCfg, food: fCfg, theme } = config;
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
@@ -311,7 +344,7 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // 1. Physics-driven trailing flagella
+  // 1. Physics-driven trailing flagella (grows from 2 -> 5 with cell size)
   drawTrailingFlagella(ctx, player, theme);
 
   // 2. Functional outer cilia with traveling metachronal wave
@@ -353,20 +386,22 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Draw food microbes locked inside the exact same `(foodX, foodY)` center
-  // as the 2D membrane cup wrapping around them.
+  // 3. Draw food microbes moving smoothly inside the engulfment bulge
   for (const e of player.engulfing) {
-    const { p, foodX, foodY } = getEngulfGeometry(player, e);
-    drawSingleFood(ctx, foodX, foodY, e.radius, e.phase, 3.2, time, theme);
+    const dist = e.dist * player.radius;
+    const ex = player.x + Math.cos(e.angle) * dist;
+    const ey = player.y + Math.sin(e.angle) * dist;
 
-    if (p > 0.58) {
-      const vacT = Math.min(1, (p - 0.58) / 0.42);
+    drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, camera.zoom);
+
+    if (e.progress > 0.5) {
+      const vacT = Math.min(1, (e.progress - 0.5) / 0.45);
       ctx.save();
       ctx.globalAlpha = vacT * 0.85;
       ctx.strokeStyle = theme.digestVacuoleRing;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(foodX, foodY, e.radius + 3.2, 0, Math.PI * 2);
+      ctx.arc(ex, ey, e.radius + 3.2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -380,7 +415,7 @@ function drawPlayerCell(ctx, state, config) {
     player.radius * 0.1,
     player.x,
     player.y,
-    player.radius * 1.45
+    player.radius * 1.35
   );
   grad.addColorStop(0, theme.cellCoreGlow);
   grad.addColorStop(1, theme.cellEdgeFill);
@@ -402,10 +437,11 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // 7. Subtle internal structural vacuoles
+  // 7. Subtle internal structural vacuoles (more unlock as cell grows)
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
+    if (player.growthProgress < (v.unlockAt || 0)) continue;
     const angle = v.angle + time * 0.08;
     const dist = v.dist * player.radius;
     const vx = player.x + Math.cos(angle) * dist;
@@ -417,7 +453,10 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // 8. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
+  // 8. Bean-shaped mitochondria unlocked with growth
+  drawMitochondria(ctx, player, time, theme);
+
+  // 9. Visible engulfed food vacuoles slowly dissolving inside the cytoplasm
   for (const d of player.digesting) {
     const dist = d.dist * player.radius;
     const dx = player.x + Math.cos(d.angle) * dist;
@@ -442,9 +481,10 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // 9. Tiny drifting internal cytoplasmic granules
+  // 10. Tiny drifting internal cytoplasmic granules (more unlock as cell grows)
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
+    if (player.growthProgress < (g.unlockAt || 0)) continue;
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
     const dist = g.dist * player.radius;
     const gx = player.x + Math.cos(angle) * dist;
@@ -457,10 +497,12 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // 10. Prominent glowing central nucleus
+  // 11. Prominent glowing central nucleus + folded ER ribbons
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
   const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
   const nucR = player.radius * 0.28;
+
+  drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme);
 
   const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
   nucGrad.addColorStop(0, theme.nucleusCore);
@@ -505,11 +547,13 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
     }
   }
 
-  // 4. World-space camera transform for Petri dish rim, food & player cell
+  // 4. World-space camera transform for scale grid, Petri dish rim, food & player cell
   ctx.save();
   ctx.translate(viewW / 2, viewH / 2);
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
+
+  drawMicroscopeScaleGrid(ctx, world.radius, camera);
 
   ctx.strokeStyle = theme.dishRimGlow;
   ctx.lineWidth = 18;
@@ -523,7 +567,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
   ctx.stroke();
 
-  drawFoodMicrobes(ctx, foods, time, theme);
+  drawFoodMicrobes(ctx, foods, time, theme, camera.zoom);
   drawPlayerCell(ctx, state, config);
 
   ctx.restore();
