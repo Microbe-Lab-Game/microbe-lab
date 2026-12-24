@@ -3,8 +3,8 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab.
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       food microbes & weakened enemies with smooth membrane-crossing blur,
- *       matching-aesthetic enemy cells, player cell with varied tapering
- *       flagella, INDEPENDENTLY sloshing organelles (each with its own weight),
+ *       matching-aesthetic enemy cells WITH independently sloshing internals,
+ *       player cell with varied tapering flagella & independent organelles,
  *       random Brownian enzyme clouds, immune boost halo, and magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
@@ -217,8 +217,53 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.stroke();
   ctx.restore();
 
-  const nucX = e.x + Math.cos(e.heading) * (r * 0.12);
-  const nucY = e.y + Math.sin(e.heading) * (r * 0.12);
+  // Enemy internal vacuoles (independent ox/oy inertia)
+  if (e.vacuoles) {
+    ctx.save();
+    ctx.strokeStyle = pal.ciliaStroke;
+    ctx.lineWidth = 0.9;
+    for (const v of e.vacuoles) {
+      const angle = v.angle + time * 0.08;
+      const dist = v.dist * r;
+      ctx.beginPath();
+      ctx.arc(
+        e.x + Math.cos(angle) * dist + (v.ox ?? 0),
+        e.y + Math.sin(angle) * dist + (v.oy ?? 0),
+        v.radius,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Enemy internal granules (independent ox/oy inertia)
+  if (e.granules) {
+    ctx.save();
+    ctx.fillStyle = pal.membraneStroke;
+    for (const g of e.granules) {
+      const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
+      const dist = g.dist * r;
+      ctx.globalAlpha = g.alpha * 0.7;
+      ctx.beginPath();
+      ctx.arc(
+        e.x + Math.cos(angle) * dist + (g.ox ?? 0),
+        e.y + Math.sin(angle) * dist + (g.oy ?? 0),
+        g.radius,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Enemy nucleus (independent ox/oy inertia)
+  const nucOffX = e.nucleus ? e.nucleus.ox : 0;
+  const nucOffY = e.nucleus ? e.nucleus.oy : 0;
+  const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
+  const nucY = e.y + Math.sin(e.heading) * (r * 0.12) + nucOffY;
   const nucR = r * 0.26;
   const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.35);
   nucGrad.addColorStop(0, pal.nucleusCore);
@@ -300,7 +345,6 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Food / weakened enemies being fluidly absorbed
   for (const e of player.engulfing) {
     const ex = player.x + (e.rx ?? Math.cos(e.angle) * e.dist * player.radius);
     const ey = player.y + (e.ry ?? Math.sin(e.angle) * e.dist * player.radius);
@@ -352,7 +396,6 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // Internal vacuoles (each uses its own independent ox/oy inertia)
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
@@ -370,7 +413,6 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // Digesting vacuoles (relative 2D rx/ry + random Brownian enzyme clouds)
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
     const dx = player.x + (d.rx ?? Math.cos(d.angle) * d.dist * player.radius);
@@ -423,7 +465,6 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Cytoplasmic granules (each uses its own independent ox/oy inertia)
   ctx.fillStyle = theme.granuleColor;
   for (const g of player.granules) {
     const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
@@ -441,7 +482,6 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.globalAlpha = 1;
 
-  // Glowing nucleus (uses its own heavy independent ox/oy inertia)
   const nucOffX = player.nucleus ? player.nucleus.ox : 0;
   const nucOffY = player.nucleus ? player.nucleus.oy : 0;
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14) + nucOffX;
