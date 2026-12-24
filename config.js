@@ -1,7 +1,8 @@
 /**
  * config.js
  * WHAT: Single source of truth for all game settings, physics constants,
- *       camera behavior, pseudopod phagocytosis, stomach limits, and theme.
+ *       camera behavior, pseudopod phagocytosis, stomach limits, predators,
+ *       and visual theme.
  * HOW:  Exported as a plain JavaScript object (`CONFIG`) imported by the
  *       simulation and renderer.
  * WHY:  Keeping numbers and colors out of the game logic lets us balance
@@ -27,7 +28,7 @@ export const CONFIG = {
   // Player single-cell physics & soft-body membrane tuning
   player: {
     baseRadius: 34,        // Resting radius at start
-    maxRadius: 92,         // Maximum growth size in Slice 1B
+    maxRadius: 92,         // Maximum growth size
     maxSpeed: 290,         // Top swimming speed in pixels per second
     acceleration: 620,     // Thrust force when dragging to steer
     drag: 2.8,             // Fluid resistance slowing the cell down in agar
@@ -50,6 +51,21 @@ export const CONFIG = {
     baseStomachs: 1,       // Starting stomach capacity
     zoomStepPerStomach: 0.10, // Gain +1 stomach for every 0.10 zoom-out milestone
     growthPerMass: 0.085,  // How much radius is gained per unit of digested biomass
+  },
+
+  // Slice 2: Hostile predator microbes
+  predators: {
+    count: 6,              // Number of patrolling predators in the dish
+    minRadius: 42,         // Slightly larger than starting player
+    maxRadius: 68,         // Heavy macro-predators
+    patrolSpeed: 68,       // Lazy cruising speed
+    chaseSpeed: 215,       // Hunting speed (slower than player's 290 top speed!)
+    acceleration: 340,     // Turn/lunge force when hunting
+    detectRange: 310,      // Distance at which predator spots the player
+    loseRange: 490,        // Distance at which predator breaks off the chase
+    damageRadiusLoss: 4.5, // Biomass (radius) lost on a predator bite
+    hitCooldown: 1.4,      // Invulnerability window after taking a hit (seconds)
+    knockbackSpeed: 260,   // Recoil velocity when bumped by a predator
   },
 
   // 3-layer parallax ambient debris for dark-field depth-of-field
@@ -100,6 +116,13 @@ export const CONFIG = {
     nucleusCore: "rgba(245, 252, 255, 0.96)",
     granuleColor: "rgba(200, 235, 250, 0.45)",
     vacuoleStroke: "rgba(180, 230, 250, 0.34)",
+
+    // Predator microbe palette (crimson-amber danger contrast)
+    predatorCoreGlow: "rgba(235, 88, 72, 0.30)",
+    predatorEdgeFill: "rgba(115, 28, 36, 0.24)",
+    predatorMembraneStroke: "rgba(255, 165, 130, 0.86)",
+    predatorNucleusGlow: "rgba(255, 110, 75, 0.85)",
+    predatorNucleusCore: "rgba(255, 235, 195, 0.96)",
 
     // Varied organic food & ingested vacuole hues (amber, algae green, crimson)
     foodCore: "rgba(255, 224, 142, 0.94)",
