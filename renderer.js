@@ -3,9 +3,9 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab (Slice 1B+).
  * HOW:  Draws the dark-field microscope background, 3-layer parallax debris,
  *       drifting food microbes, Petri dish rim, and a continuous double-walled
- *       membrane that flows smoothly into a single unified pseudopod cup
- *       around engulfed food, plus cilia, physics-driven flagella, vacuoles,
- *       and eyepiece vignette.
+ *       membrane that forms two thick, rounded U-shaped pseudopod lobes
+ *       (true amoeba phagocytosis) that flow around prey, fuse shut, and
+ *       relax back into a round cell.
  * WHY:  Keeping drawing completely separate from `simulation.js` lets us swap
  *       visual themes or upgrade visuals without touching physics.
  */
@@ -48,8 +48,8 @@ function getBaseMembranePoint(player, pCfg, theta) {
   };
 }
 
-// Build the continuous membrane loop, splicing a single fluid pseudopod cup
-// around any active engulfment with NO hard phase breaks.
+// Build the continuous membrane loop, splicing a thick U-shaped phagocytosis
+// cup with two blunt, rounded pseudopod lobes around any active engulfment.
 function getMembranePoints(player, pCfg) {
   const count = pCfg.membranePoints;
   const pts = [];
@@ -75,20 +75,11 @@ function getMembranePoints(player, pCfg) {
     const p = Math.min(1, Math.max(0, e.progress));
     const foodDist = e.dist * player.radius;
 
-    // Once retracted fully inside the cytoplasm, return cleanly to base loop
-    if (foodDist <= player.radius * 0.72 && p > 0.78) {
+    // Once relaxed back into the cell, return to normal membrane loop
+    if (foodDist <= player.radius * 0.65 && p > 0.85) {
       pts.push(getBaseMembranePoint(player, pCfg, theta));
       continue;
     }
-
-    // One smooth organic envelope across the whole action (0 -> 1 -> 0)
-    // Peaks gently around mid-grab and flows seamlessly back into the cell
-    const reachCurve = Math.sin(p * Math.PI);
-    const smoothReach = Math.pow(Math.max(0, reachCurve), 0.72);
-
-    // Wrap ramps smoothly right alongside the reach—no separate phase snap
-    const wrapCurve = Math.sin(Math.min(1, p * 1.08) * Math.PI);
-    const smoothWrap = Math.pow(Math.max(0, wrapCurve), 0.85);
 
     const cosE = Math.cos(e.angle);
     const sinE = Math.sin(e.angle);
@@ -98,63 +89,94 @@ function getMembranePoints(player, pCfg) {
     const foodX = player.x + cosE * foodDist;
     const foodY = player.y + sinE * foodDist;
 
-    const collarR = e.radius + 3.6;
-    const backAngle = e.angle + Math.PI;
+    // Phase timing modeled directly on real amoeba phagocytosis:
+    // 0.00 - 0.35: Two thick lobes push out on either side of the food
+    // 0.35 - 0.68: Lobes lengthen and curve around the far side to enclose it
+    // 0.68 - 1.00: Tips fuse shut & outer contour relaxes smoothly into a circle
+    const extendT = Math.min(1, p / 0.35);
+    const smoothExtend = 1 - Math.pow(1 - extendT, 2.5);
 
-    // Where the pseudopod flares organically out of the main cell wall
-    const shoulderSpread = 0.36 * (0.45 + 0.55 * smoothReach);
+    const closeT = p <= 0.32 ? 0 : Math.min(1, (p - 0.32) / 0.36);
+    const smoothClose = closeT * closeT * (3 - 2 * closeT);
+
+    const relaxT = p <= 0.68 ? 0 : Math.min(1, (p - 0.68) / 0.32);
+    const smoothRelax = relaxT * relaxT * (3 - 2 * relaxT);
+
+    // Dimensions of the thick U-shaped bay
+    const innerR = e.radius + 3.8; // Space between food and inner wall of the bay
+    const lobeThick = Math.max(5.5, e.radius * 0.72) * (1 - smoothRelax * 0.45);
+    const outerR = innerR + lobeThick;
+
+    // Outer shoulder anchors sit wide on the main cell body so it feels thick & organic
+    const shoulderSpread = 0.58;
     const baseL = getBaseMembranePoint(player, pCfg, e.angle - shoulderSpread);
     const baseR = getBaseMembranePoint(player, pCfg, e.angle + shoulderSpread);
 
-    // Neck point smoothly tracks between the cell rim and the near edge of the food
-    const maxNeckDist = Math.max(player.radius * 0.94, foodDist - collarR * 0.78);
-    const neckDist = player.radius + (maxNeckDist - player.radius) * Math.min(1, smoothReach * 1.15);
-    const neckHalfW = Math.max(2.6, e.radius * 0.62) * (0.55 + 0.45 * smoothReach);
+    // How far past the food's near edge the two blunt lobes currently reach
+    const reachPastFood = (foodDist - player.radius * 0.85) + innerR * 1.15;
+    const tipDist = player.radius * 0.85 + reachPastFood * smoothExtend;
 
-    const neckLX = player.x + cosE * neckDist - perpX * neckHalfW;
-    const neckLY = player.y + sinE * neckDist - perpY * neckHalfW;
-    const neckRX = player.x + cosE * neckDist + perpX * neckHalfW;
-    const neckRY = player.y + sinE * neckDist + perpY * neckHalfW;
+    // Lateral spread of the two lobes: wide U-shape that pinches shut at closeT -> 1
+    const openHalfW = innerR + lobeThick * 0.5;
+    const currHalfW = openHalfW * (1 - smoothClose * 0.92);
 
-    // Smooth tangential lead-in from main wall into the neck
+    // Center of the two rounded outer lobe tips
+    const lobeTipLX = player.x + cosE * (tipDist * (1 - smoothRelax * 0.35)) - perpX * currHalfW;
+    const lobeTipLY = player.y + sinE * (tipDist * (1 - smoothRelax * 0.35)) - perpY * currHalfW;
+
+    const lobeTipRX = player.x + cosE * (tipDist * (1 - smoothRelax * 0.35)) + perpX * currHalfW;
+    const lobeTipRY = player.y + sinE * (tipDist * (1 - smoothRelax * 0.35)) + perpY * currHalfW;
+
+    // Trace the continuous outer contour:
+    // baseL -> left outer flank -> left rounded tip -> inner U-bay behind food ->
+    // right rounded tip -> right outer flank -> baseR
     pts.push(baseL);
+
+    // Left outer flank flowing smoothly out toward the tip
     pts.push({
-      x: (baseL.x + neckLX) * 0.5,
-      y: (baseL.y + neckLY) * 0.5,
+      x: baseL.x + (lobeTipLX - baseL.x) * 0.55 - perpX * (lobeThick * 0.45 * smoothExtend),
+      y: baseL.y + (lobeTipLY - baseL.y) * 0.55 - perpY * (lobeThick * 0.45 * smoothExtend),
     });
-    pts.push({ x: neckLX, y: neckLY });
 
-    // Single continuous curved arc hugging the food microbe from both sides
-    const armSteps = 7;
-    const maxArc = Math.PI * 0.94 * smoothWrap;
+    // Rounded left pseudopod lobe tip
+    pts.push({
+      x: lobeTipLX + cosE * (lobeThick * 0.38 * smoothExtend),
+      y: lobeTipLY + sinE * (lobeThick * 0.38 * smoothExtend),
+    });
 
-    for (let s = 1; s <= armSteps; s++) {
-      const t = s / armSteps;
-      const a = backAngle - t * maxArc;
-      // Gently taper the arm radius slightly toward the tips for a soft liquid feel
-      const rLocal = collarR * (1 - t * 0.06);
-      pts.push({
-        x: foodX + Math.cos(a) * rLocal,
-        y: foodY + Math.sin(a) * rLocal,
-      });
+    // Inner pocket wall (curves deeply around the food as lobes close)
+    if (smoothRelax < 0.88) {
+      const bayDepth = innerR * (0.25 + 0.75 * smoothClose);
+      const bayL = {
+        x: foodX - cosE * bayDepth - perpX * (innerR * 0.85 * (1 - smoothClose * 0.55)),
+        y: foodY - sinE * bayDepth - perpY * (innerR * 0.85 * (1 - smoothClose * 0.55)),
+      };
+      const bayBack = {
+        x: foodX - cosE * (innerR * 1.05),
+        y: foodY - sinE * (innerR * 1.05),
+      };
+      const bayR = {
+        x: foodX - cosE * bayDepth + perpX * (innerR * 0.85 * (1 - smoothClose * 0.55)),
+        y: foodY - sinE * bayDepth + perpY * (innerR * 0.85 * (1 - smoothClose * 0.55)),
+      };
+
+      pts.push(bayL);
+      pts.push(bayBack);
+      pts.push(bayR);
     }
 
-    for (let s = armSteps; s >= 1; s--) {
-      const t = s / armSteps;
-      const a = backAngle + t * maxArc;
-      const rLocal = collarR * (1 - t * 0.06);
-      pts.push({
-        x: foodX + Math.cos(a) * rLocal,
-        y: foodY + Math.sin(a) * rLocal,
-      });
-    }
-
-    // Smooth tangential return into the main cell wall
-    pts.push({ x: neckRX, y: neckRY });
+    // Rounded right pseudopod lobe tip
     pts.push({
-      x: (baseR.x + neckRX) * 0.5,
-      y: (baseR.y + neckRY) * 0.5,
+      x: lobeTipRX + cosE * (lobeThick * 0.38 * smoothExtend),
+      y: lobeTipRY + sinE * (lobeThick * 0.38 * smoothExtend),
     });
+
+    // Right outer flank flowing smoothly back to the main cell wall
+    pts.push({
+      x: baseR.x + (lobeTipRX - baseR.x) * 0.55 + perpX * (lobeThick * 0.45 * smoothExtend),
+      y: baseR.y + (lobeTipRY - baseR.y) * 0.55 + perpY * (lobeThick * 0.45 * smoothExtend),
+    });
+
     pts.push(baseR);
   }
 
@@ -337,8 +359,8 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // 3. Draw food microbes being enveloped; fade in the pinched vacuole ring
-  // only once the pseudopod arms have closed and started retracting.
+  // 3. Draw food microbes sitting inside the U-shaped bay; fade in the fused
+  // vacuole ring right as the two lobes touch and close over the prey.
   for (const e of player.engulfing) {
     const dist = e.dist * player.radius;
     const ex = player.x + Math.cos(e.angle) * dist;
@@ -346,20 +368,20 @@ function drawPlayerCell(ctx, state, config) {
 
     drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme);
 
-    if (e.progress > 0.74) {
-      const vacT = Math.min(1, (e.progress - 0.74) / 0.26);
+    if (e.progress > 0.62) {
+      const vacT = Math.min(1, (e.progress - 0.62) / 0.25);
       ctx.save();
-      ctx.globalAlpha = vacT * 0.85;
+      ctx.globalAlpha = vacT * 0.9;
       ctx.strokeStyle = theme.digestVacuoleRing;
-      ctx.lineWidth = 1.15;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
-      ctx.arc(ex, ey, e.radius + 3.2, 0, Math.PI * 2);
+      ctx.arc(ex, ey, e.radius + 3.4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  // 4. Continuous translucent cytoplasm fill (flows seamlessly into the pseudopod cup)
+  // 4. Continuous translucent cytoplasm fill (flows seamlessly into the thick U-shaped lobes)
   traceSmoothClosedLoop(ctx, pts);
   const grad = ctx.createRadialGradient(
     player.x - player.radius * 0.15,
@@ -379,7 +401,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // 6. Tightly spaced inner membrane wall (deforms right along with the cup)
+  // 6. Tightly spaced inner membrane wall (flows right along with the lobes)
   const innerPts = getInsetPoints(pts, player.x, player.y, 2.3);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
