@@ -357,26 +357,62 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // Digesting food vacuoles
+    // Digesting vacuoles (enemies stay visually distinct + swarming enzymes)
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
     const dist = d.dist * player.radius;
     const dx = player.x + Math.cos(d.angle) * dist;
     const dy = player.y + Math.sin(d.angle) * dist;
-    const alpha = Math.max(0.15, 1 - d.progress * 0.85);
+    const alpha = Math.max(0.18, 1 - d.progress * 0.82);
+
     ctx.save();
     ctx.globalAlpha = alpha;
+
+    // Outer vacuole bubble
     ctx.strokeStyle = theme.digestVacuoleRing;
     ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.arc(dx, dy, d.radius + 3.0, 0, Math.PI * 2);
+    ctx.arc(dx, dy, d.radius + 3.2, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = theme.digestHues[idx % theme.digestHues.length];
-    ctx.beginPath();
-    ctx.arc(dx, dy, Math.max(1.2, d.radius * 0.72), 0, Math.PI * 2);
-    ctx.fill();
+
+    if (d.kind === "enemy") {
+      // Keep enemy's original palette & mini nucleus so it looks distinct from food
+      const pal = theme.enemyPalettes[d.paletteIndex % theme.enemyPalettes.length];
+      ctx.fillStyle = pal.coreGlow;
+      ctx.strokeStyle = pal.membraneStroke;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(dx, dy, Math.max(1.6, d.radius * 0.82), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = pal.nucleusCore;
+      ctx.beginPath();
+      ctx.arc(dx, dy, Math.max(0.9, d.radius * 0.28), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = theme.digestHues[idx % theme.digestHues.length];
+      ctx.beginPath();
+      ctx.arc(dx, dy, Math.max(1.2, d.radius * 0.72), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tiny glowing enzymes swarming around & into the digesting prey
+    if (d.enzymes) {
+      ctx.fillStyle = theme.enzymeColor || "rgba(180, 255, 230, 0.95)";
+      for (const ez of d.enzymes) {
+        const orbitR = (d.radius + 2.4) * ez.orbitMult * (0.78 + 0.22 * Math.sin(time * 7 + ez.phase));
+        const ex = dx + Math.cos(ez.angle) * orbitR;
+        const ey = dy + Math.sin(ez.angle) * orbitR;
+        ctx.beginPath();
+        ctx.arc(ex, ey, ez.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
   }
+
 
   // Cytoplasmic granules
   ctx.fillStyle = theme.granuleColor;
