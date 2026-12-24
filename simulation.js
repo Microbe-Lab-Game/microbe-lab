@@ -1,7 +1,8 @@
 /**
  * simulation.js
- * WHAT: Pure physics, microscope step-zoom, smooth chipping combat, immune boost,
- *       in-place phagocytosis, digestion, and weighted enemy cell AI for Microbe Lab.
+ * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
+ *       enemy scaling, proportional chipping/edible threshold, enzyme
+ *       swarm particles, immune boost, and in-place phagocytosis.
  * HOW:  Updates player, enemies, food, camera, and magnification tier with
  *       zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering.
@@ -22,6 +23,20 @@ function createFlagellum(anchorOffset, segments = 12) {
     nodes.push({ x: 0, y: i * 4 });
   }
   return { anchorOffset, nodes };
+}
+
+function createEnzymes(count = 6) {
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    list.push({
+      angle: Math.random() * Math.PI * 2,
+      speed: (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 4.5),
+      orbitMult: 0.9 + Math.random() * 0.65,
+      size: 1.1 + Math.random() * 1.1,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+  return list;
 }
 
 function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, playerY = 0, zoom = 1.0) {
@@ -56,10 +71,10 @@ function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, p
   };
 }
 
-function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, playerRadius = 40, minDist = 260) {
+function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, playerRadius = 40, minDist = 280) {
   let x = 0;
   let y = 0;
-  const maxR = world.radius - eCfg.maxRadius - 80;
+  const maxR = world.radius - 120;
 
   for (let tries = 0; tries < 14; tries++) {
     const p = randomPointInCircle(maxR);
@@ -68,15 +83,15 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     if (Math.hypot(x - playerX, y - playerY) >= minDist) break;
   }
 
-  // Weight spawn sizes so enough enemies are larger than the player for real challenge
+  // Dynamically scale enemy sizes relative to the player's current radius
+  const largerChance = eCfg.largerSpawnChance ?? 0.56;
   let radius;
-  const largerChance = eCfg.largerSpawnChance ?? 0.6;
   if (Math.random() < largerChance) {
-    const minLarge = Math.min(eCfg.maxRadius, Math.max(playerRadius * 1.12, eCfg.minRadius));
-    radius = minLarge + Math.random() * Math.max(4, eCfg.maxRadius - minLarge);
+    const scale = 1.08 + Math.random() * (eCfg.maxScaleVsPlayer - 1.08);
+    radius = playerRadius * scale;
   } else {
-    const maxSmall = Math.max(eCfg.minRadius + 2, playerRadius * 0.94);
-    radius = eCfg.minRadius + Math.random() * Math.max(2, maxSmall - eCfg.minRadius);
+    const scale = eCfg.minScaleVsPlayer + Math.random() * (0.94 - eCfg.minScaleVsPlayer);
+    radius = Math.max(18, playerRadius * scale);
   }
 
   const angle = Math.random() * Math.PI * 2;
@@ -88,9 +103,9 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     vy: Math.sin(angle) * eCfg.patrolSpeed * 0.6,
     heading: angle,
     radius,
-    targetRadius: radius, // Smoothly lerped when chipped
+    targetRadius: radius,
     paletteIndex: Math.floor(Math.random() * paletteCount),
-    state: "patrol", // "patrol" | "chase" | "flee" | "edible"
+    state: "patrol",
     turnTimer: 1.5 + Math.random() * 2.5,
     patrolAngle: angle,
     chipCooldown: 0,
@@ -161,7 +176,7 @@ export function createInitialState(config) {
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
   const enemies = [];
   for (let i = 0; i < eCfg.count; i++) {
-    enemies.push(createEnemyCell(world, eCfg, paletteCount, 0, 0, player.baseRadius, 260));
+    enemies.push(createEnemyCell(world, eCfg, paletteCount, 0, 0, player.baseRadius, 280));
   }
 
   const layers = parallaxLayers.map((layer) => {
@@ -249,7 +264,6 @@ export function updateSimulation(state, input, config, dt) {
   const scope = state.microscope;
   state.time += dt;
 
-  // Decay timers
   if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
   if (p.immuneBoostTimer > 0) p.immuneBoostTimer = Math.max(0, p.immuneBoostTimer - dt);
   if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 3.0);
@@ -257,18 +271,15 @@ export function updateSimulation(state, input, config, dt) {
 
   const boostMult = p.immuneBoostTimer > 0 ? pCfg.immuneBoostMultiplier : 1.0;
 
-  // 1. Steering thrust
   if (input.active) {
     p.vx += input.dirX * pCfg.acceleration * boostMult * dt;
     p.vy += input.dirY * pCfg.acceleration * boostMult * dt;
   }
 
-  // 2. Fluid agar drag
   const dragFactor = Math.max(0, 1 - pCfg.drag * dt);
   p.vx *= dragFactor;
   p.vy *= dragFactor;
 
-  // 3. Clamp speed and compute speedRatio (0..1)
   const effectiveMaxSpeed = pCfg.maxSpeed * boostMult;
   let speed = Math.hypot(p.vx, p.vy);
   if (speed > effectiveMaxSpeed) {
@@ -285,11 +296,9 @@ export function updateSimulation(state, input, config, dt) {
     p.heading += diff * Math.min(1, dt * 8.5);
   }
 
-  // 4. Integrate player position
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
-  // 5. Soft elastic Petri dish wall containment
   const distFromCenter = Math.hypot(p.x, p.y);
   const softStart = world.radius - world.wallSoftness - p.radius;
   const hardLimit = world.radius - p.radius * 0.72;
@@ -318,7 +327,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 6. Discrete Microscope Step-Zoom (Zoom OUT on growth, Zoom IN on shrink)
+  // Discrete Microscope Step-Zoom (Zoom OUT on growth, Zoom IN on shrink)
   const zoomOutRadius = scope.tierBaseRadius * mCfg.zoomOutTriggerRatio;
   const zoomInRadius = scope.tierBaseRadius * mCfg.zoomInTriggerRatio;
   const stepsFromStart = scope.magIndex - mCfg.startMagIndex;
@@ -361,14 +370,15 @@ export function updateSimulation(state, input, config, dt) {
     p.flagella.push(flag);
   }
 
-  // 7. Update enemy cells (smooth chipping, weighted threats, in-place engulfing)
+  // Enemy cells with proportional edible threshold & smooth chipping
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
+  const edibleThreshold = p.radius * (eCfg.edibleRatio ?? 0.62);
+
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
     if (e.chipCooldown > 0) e.chipCooldown = Math.max(0, e.chipCooldown - dt);
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3.5);
 
-    // Smoothly interpolate enemy radius toward targetRadius when chipped
     e.radius += (e.targetRadius - e.radius) * Math.min(1, dt * 6.5);
 
     const dx = p.x - e.x;
@@ -377,14 +387,13 @@ export function updateSimulation(state, input, config, dt) {
     const nx = dx / dist;
     const ny = dy / dist;
 
-    // Flag weakened edible enemies swimming under the player cell so they blur
     e.underCell = e.state === "edible" && dist < p.radius;
 
-    if (e.targetRadius <= eCfg.edibleRadius) {
+    if (e.targetRadius <= edibleThreshold) {
       e.state = "edible";
-    } else if (e.radius < p.radius * 0.95) {
+    } else if (e.radius < p.radius * 0.96) {
       e.state = dist < eCfg.detectRange * 0.85 ? "flee" : "patrol";
-    } else if (e.radius > p.radius * 1.08) {
+    } else if (e.radius > p.radius * 1.06) {
       if (e.state !== "chase" && dist < eCfg.detectRange) {
         e.state = "chase";
       } else if (e.state === "chase" && dist > eCfg.loseRange) {
@@ -404,14 +413,14 @@ export function updateSimulation(state, input, config, dt) {
       e.vx -= nx * eCfg.acceleration * 0.85 * dt;
       e.vy -= ny * eCfg.acceleration * 0.85 * dt;
     } else if (e.state === "edible") {
-      targetSpeed = fCfg.driftSpeed * 1.1;
+      targetSpeed = fCfg.driftSpeed * 1.25;
       e.turnTimer -= dt;
       if (e.turnTimer <= 0) {
         e.patrolAngle += (Math.random() - 0.5) * 1.6;
         e.turnTimer = 2.0 + Math.random() * 2.0;
       }
-      e.vx += Math.cos(e.patrolAngle) * 40 * dt;
-      e.vy += Math.sin(e.patrolAngle) * 40 * dt;
+      e.vx += Math.cos(e.patrolAngle) * 45 * dt;
+      e.vy += Math.sin(e.patrolAngle) * 45 * dt;
     } else {
       e.turnTimer -= dt;
       if (e.turnTimer <= 0) {
@@ -484,30 +493,33 @@ export function updateSimulation(state, input, config, dt) {
       }
     }
 
-    // Absorb weakened enemy right from its current position (no teleporting out)
+    // Absorb edible enemy proportionally right from its current position
     const activeCount = p.digesting.length + p.engulfing.length;
     if (e.state === "edible" && activeCount < p.maxStomachs) {
-      if (dist <= p.radius + fCfg.grabRange + e.radius * 0.4) {
+      if (dist <= p.radius + fCfg.grabRange + e.radius * 0.45) {
         const angle = Math.atan2(e.y - p.y, e.x - p.x);
         const startRelDist = dist / Math.max(p.radius, 1);
         p.engulfing.push({
+          kind: "enemy",
+          paletteIndex: e.paletteIndex,
           angle,
           startDist: startRelDist,
           dist: startRelDist,
-          radius: e.radius * 0.8,
+          radius: Math.min(e.radius * 0.85, p.radius * 0.42),
           progress: 0,
           phase: e.phase,
-          mass: e.radius * e.radius * 0.16,
+          volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95),
         });
         state.enemies.splice(i, 1);
         continue;
       }
     }
 
-    // Smooth chipping collision between player and active enemy cell
+    // Smooth proportional chipping combat
     if (e.state !== "edible" && dist < p.radius + e.radius) {
       if (p.radius >= e.radius && e.chipCooldown <= 0) {
-        e.targetRadius = Math.max(eCfg.edibleRadius * 0.78, e.targetRadius - eCfg.chipDamage);
+        const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14);
+        e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
         e.chipCooldown = eCfg.chipCooldown;
         e.hitFlash = 1.0;
         e.vx -= nx * eCfg.knockbackSpeed;
@@ -515,7 +527,8 @@ export function updateSimulation(state, input, config, dt) {
         p.vx += nx * 70;
         p.vy += ny * 70;
       } else if (e.radius > p.radius && p.hitCooldown <= 0) {
-        p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - pCfg.damageRadiusLoss);
+        const playerLoss = p.targetRadius * (pCfg.damageRadiusLoss ?? 0.11);
+        p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - playerLoss);
         p.hitCooldown = pCfg.hitCooldown;
         p.immuneBoostTimer = pCfg.immuneBoostDuration;
         p.hitFlash = 1.0;
@@ -529,7 +542,7 @@ export function updateSimulation(state, input, config, dt) {
     state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380));
   }
 
-  // 8. Update drifting food microbes & blur uneaten food underneath the cell
+  // Update drifting food microbes
   const grabLimit = p.radius + fCfg.grabRange;
   for (let i = state.foods.length - 1; i >= 0; i--) {
     const f = state.foods[i];
@@ -553,23 +566,21 @@ export function updateSimulation(state, input, config, dt) {
     const dx = f.x - p.x;
     const dy = f.y - p.y;
     const dist = Math.hypot(dx, dy);
-
-    // Mark food sitting directly underneath the player cell so renderer blurs it
     f.underCell = dist < p.radius;
 
     const activeCount = p.digesting.length + p.engulfing.length;
     if (activeCount < p.maxStomachs && dist <= grabLimit + f.radius * 0.4) {
       const angle = Math.atan2(dy, dx);
-      // Use actual relative distance so food underneath absorbs right in place
       const startRelDist = dist / Math.max(p.radius, 1);
       p.engulfing.push({
+        kind: "food",
         angle,
         startDist: startRelDist,
         dist: startRelDist,
         radius: f.radius,
         progress: 0,
         phase: f.phase,
-        mass: f.radius * f.radius * 0.14,
+        volume: Math.pow(f.radius * 1.45, 3) * (fCfg.volumeGainScale ?? 0.95),
       });
       state.foods.splice(i, 1);
     }
@@ -581,7 +592,7 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // 9. Advance engulfment progress smoothly from wherever the food started
+  // Advance engulfment progress
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
     e.progress += dt / Math.max(0.55, fCfg.engulfDuration);
@@ -592,13 +603,16 @@ export function updateSimulation(state, input, config, dt) {
 
     if (e.progress >= 1) {
       p.digesting.push({
+        kind: e.kind || "food",
+        paletteIndex: e.paletteIndex ?? 0,
         angle: e.angle,
         dist: targetDist,
         initialRadius: e.radius,
         radius: e.radius,
         progress: 0,
         phase: e.phase,
-        mass: e.mass,
+        volume: e.volume,
+        enzymes: createEnzymes(e.kind === "enemy" ? 9 : 5),
       });
 
       const count = pCfg.membranePoints;
@@ -613,7 +627,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 10. Digest engulfed food vacuoles and grow the player cell incrementally
+  // Volume-based digestion: r_new = cbrt(r_old^3 + dV)
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
@@ -623,12 +637,18 @@ export function updateSimulation(state, input, config, dt) {
     v.angle += dt * 0.35;
     v.radius = v.initialRadius * Math.max(0, 1 - v.progress * 0.85);
 
+    // Advance swarming enzymes around the digesting prey
+    if (v.enzymes) {
+      for (const ez of v.enzymes) {
+        ez.angle += ez.speed * dt;
+      }
+    }
+
     const deltaProgress = Math.min(1, v.progress) - prevProgress;
     if (deltaProgress > 0 && p.targetRadius < pCfg.maxRadius) {
-      p.targetRadius = Math.min(
-        pCfg.maxRadius,
-        p.targetRadius + v.mass * fCfg.growthPerMass * deltaProgress * 4.5
-      );
+      const currentVol = Math.pow(p.targetRadius, 3);
+      const nextVol = currentVol + v.volume * deltaProgress;
+      p.targetRadius = Math.min(pCfg.maxRadius, Math.cbrt(nextVol));
     }
 
     if (v.progress >= 1) {
@@ -636,10 +656,9 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Smoothly interpolate player radius (covers both growth and chipping damage)
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 5.2);
 
-  // 11. Spring-damped squishy soft-body membrane
+  // Spring-damped squishy soft-body membrane
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -670,7 +689,7 @@ export function updateSimulation(state, input, config, dt) {
     p.membraneOffsets[i] += p.membraneVel[i] * dt;
   }
 
-  // 12. Physics-driven flexible player flagella chains
+  // Physics-driven flexible player flagella chains
   const backX = -Math.cos(p.heading);
   const backY = -Math.sin(p.heading);
   const perpX = -backY;
@@ -706,7 +725,6 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // 13. Smooth camera follow & discrete zoom interpolation
   const camLerp = 1 - Math.exp(-cCfg.smoothing * dt);
   state.camera.x += (p.x - state.camera.x) * camLerp;
   state.camera.y += (p.y - state.camera.y) * camLerp;
@@ -714,7 +732,6 @@ export function updateSimulation(state, input, config, dt) {
   const zoomLerp = 1 - Math.exp(-mCfg.zoomSmoothing * dt);
   state.camera.zoom += (scope.targetZoom - state.camera.zoom) * zoomLerp;
 
-  // 14. Gently drift ambient parallax debris
   for (const layer of state.layers) {
     const r = layer.spread;
     for (const pt of layer.particles) {
