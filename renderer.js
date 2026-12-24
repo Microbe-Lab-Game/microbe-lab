@@ -143,5 +143,126 @@ function drawPlayerCell(ctx, state, config) {
 
   // 4. Subtle internal vacuoles (soft translucent rings)
   ctx.strokeStyle = theme.vacuoleStroke;
-  ctx.lineWidth
+  ctx.lineWidth = 1;
+  for (const v of player.vacuoles) {
+    const angle = v.angle + time * 0.08;
+    const dist = v.dist * player.radius;
+    const vx = player.x + Math.cos(angle) * dist;
+    const vy = player.y + Math.sin(angle) * dist;
+    const vr = v.radius + Math.sin(time * 1.4 + v.phase) * 0.6;
+
+    ctx.beginPath();
+    ctx.arc(vx, vy, vr, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 5. Tiny drifting internal cytoplasmic granules
+  ctx.fillStyle = theme.granuleColor;
+  for (const g of player.granules) {
+    const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
+    const dist = g.dist * player.radius;
+    const gx = player.x + Math.cos(angle) * dist;
+    const gy = player.y + Math.sin(angle) * dist;
+
+    ctx.globalAlpha = g.alpha;
+    ctx.beginPath();
+    ctx.arc(gx, gy, g.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // 6. Prominent glowing central nucleus (slightly forward along heading)
+  const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14);
+  const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14);
+  const nucR = player.radius * 0.28;
+
+  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
+  nucGrad.addColorStop(0, theme.nucleusCore);
+  nucGrad.addColorStop(0.55, theme.nucleusGlow);
+  nucGrad.addColorStop(1, "rgba(180, 245, 235, 0)");
+
+  ctx.fillStyle = nucGrad;
+  ctx.beginPath();
+  ctx.arc(nucX, nucY, nucR * 1.4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Main frame render function
+export function renderFrame(ctx, viewW, viewH, state, config) {
+  const { camera, layers } = state;
+  const { world, theme } = config;
+
+  // 1. Dark-field radial microscope background
+  const bgGrad = ctx.createRadialGradient(
+    viewW / 2,
+    viewH / 2,
+    Math.min(viewW, viewH) * 0.05,
+    viewW / 2,
+    viewH / 2,
+    Math.max(viewW, viewH) * 0.72
+  );
+  bgGrad.addColorStop(0, theme.backgroundInner);
+  bgGrad.addColorStop(1, theme.backgroundOuter);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, viewW, viewH);
+
+  // 2. Deep background parallax layer (depth < 1)
+  for (const layer of layers) {
+    if (layer.depth < 1) {
+      drawParallaxLayer(ctx, layer, camera, viewW, viewH);
+    }
+  }
+
+  // 3. Focal-plane parallax layer (depth === 1)
+  for (const layer of layers) {
+    if (layer.depth === 1) {
+      drawParallaxLayer(ctx, layer, camera, viewW, viewH);
+    }
+  }
+
+  // 4. World-space camera transform for Petri dish rim & player cell
+  ctx.save();
+  ctx.translate(viewW / 2, viewH / 2);
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.translate(-camera.x, -camera.y);
+
+  // Petri dish outer glass rim
+  ctx.strokeStyle = theme.dishRimGlow;
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = theme.dishRimStroke;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Player single-cell protozoan
+  drawPlayerCell(ctx, state, config);
+
+  ctx.restore();
+
+  // 5. Foreground bokeh parallax layer (depth > 1)
+  for (const layer of layers) {
+    if (layer.depth > 1) {
+      drawParallaxLayer(ctx, layer, camera, viewW, viewH);
+    }
+  }
+
+  // 6. Subtle circular microscope eyepiece vignette
+  const outerR = Math.hypot(viewW, viewH) * 0.56;
+  const vigGrad = ctx.createRadialGradient(
+    viewW / 2,
+    viewH / 2,
+    Math.min(viewW, viewH) * 0.36,
+    viewW / 2,
+    viewH / 2,
+    outerR
+  );
+  vigGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+  vigGrad.addColorStop(1, theme.eyepieceVignette);
+  ctx.fillStyle = vigGrad;
+  ctx.fillRect(0, 0, viewW, viewH);
 }
