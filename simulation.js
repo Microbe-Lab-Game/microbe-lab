@@ -1,11 +1,13 @@
 /**
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
- *       enemy scaling, proportional chipping/edible threshold, enemy-to-enemy
- *       elastic bouncing, INDEPENDENT per-organelle spring inertia for BOTH
- *       player and enemy cells, organic spring-driven engulfment with bouncy
- *       membrane snap-back, random Brownian enzyme swarms, smooth under-cell
- *       blur alpha, varied flagella, Growth Accelerator molecules, and the
+ *       enemy scaling, mitosis splitting of the largest enemy, late-game
+ *       size capping with flank ("from behind") combat, proportional
+ *       chipping/edible threshold, enemy-to-enemy elastic bouncing,
+ *       INDEPENDENT per-organelle spring inertia for BOTH player and enemy
+ *       cells, organic spring-driven engulfment with bouncy membrane
+ *       snap-back, random Brownian enzyme swarms, smooth under-cell blur
+ *       alpha, varied flagella, Growth Accelerator molecules, and the
  *       18-mutation upgrade engine.
  * HOW:  Updates player, enemies, food, molecules, camera, and magnification
  *       tier with zero DOM or Canvas references.
@@ -168,6 +170,12 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     radius = Math.max(18, playerRadius * scale);
   }
 
+  // Cap late-game enemy size so the dish never becomes overcrowded
+  const maxCap = eCfg.maxAbsoluteRadius ?? 135;
+  if (radius > maxCap) {
+    radius = maxCap;
+  }
+
   const angle = Math.random() * Math.PI * 2;
   const initVx = Math.cos(angle) * eCfg.patrolSpeed * 0.6;
   const initVy = Math.sin(angle) * eCfg.patrolSpeed * 0.6;
@@ -220,8 +228,11 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     heading: angle,
     radius,
     targetRadius: radius,
+    armored: radius >= maxCap * 0.9,
     paletteIndex: Math.floor(Math.random() * paletteCount),
     state: "patrol",
+    mitosisProgress: 0,
+    mitosisAxis: 0,
     turnTimer: 1.5 + Math.random() * 2.5,
     patrolAngle: angle,
     chipCooldown: 0,
@@ -243,20 +254,51 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
   };
 }
 
+function splitEnemyByMitosis(parent, enemies, maxCap = 135) {
+  const halfVolRadius = Math.max(18, parent.radius / Math.cbrt(2));
+  const axis = parent.mitosisAxis ?? Math.random() * Math.PI * 2;
+  const px = Math.cos(axis);
+  const py = Math.sin(axis);
+  const sep = halfVolRadius * 0.65;
+
+  const makeDaughter = (sign) => ({
+    ...parent,
+    x: parent.x + px * sep * sign,
+    y: parent.y + py * sep * sign,
+    vx: parent.vx * 0.5 + px * sign * 55,
+    vy: parent.vy * 0.5 + py * sign * 55,
+    prevVx: parent.vx * 0.5,
+    prevVy: parent.vy * 0.5,
+    radius: halfVolRadius,
+    targetRadius: halfVolRadius,
+    armored: halfVolRadius >= maxCap * 0.9,
+    state: "patrol",
+    mitosisProgress: 0,
+    mitosisAxis: 0,
+    chipCooldown: 0.4,
+    hitFlash: 0,
+    phase: Math.random() * Math.PI * 2,
+    granules: parent.granules.map((g) => ({ ...g, ox: 0, oy: 0, vx: 0, vy: 0 })),
+    vacuoles: parent.vacuoles.map((v) => ({ ...v, ox: 0, oy: 0, vx: 0, vy: 0 })),
+    nucleus: { ...parent.nucleus, ox: 0, oy: 0, vx: 0, vy: 0 },
+    flagella: [createFlagellum(-0.22, 0, 10), createFlagellum(0.22, 1, 10)],
+  });
+
+  enemies.push(makeDaughter(1), makeDaughter(-1));
+}
+
 function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 }
 
-// Helper: pick up to 3 random unmaxed mutations for the picker overlay
 function rollMutationChoices(upgrades, config) {
   const available = config.mutations.filter(
     (m) => (upgrades[m.id] || 0) < (m.maxStacks || 4)
   );
   if (available.length === 0) return [];
 
-  // Fisher-Yates shuffle a shallow copy
   const pool = [...available];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -269,12 +311,10 @@ function rollMutationChoices(upgrades, config) {
   }));
 }
 
-// Public API called by main.js when the player taps a mutation card
 export function applyMutation(state, mutationId) {
   const p = state.player;
   p.upgrades[mutationId] = (p.upgrades[mutationId] || 0) + 1;
 
-  // Immediate visual side-effect: extra flagellum appears right away
   if (mutationId === "extra_flagella" && p.flagella.length < 7) {
     const idx = p.flagella.length;
     const spread = idx % 2 === 0 ? -(0.18 + idx * 0.08) : (0.18 + idx * 0.08);
@@ -364,7 +404,7 @@ export function createInitialState(config) {
       width: 2.8 + Math.random() * 1.4,
       rot: Math.random() * Math.PI * 2,
       phase: Math.random() * Math.PI * 2,
-      unlockAt: i < 4 ? 0.1 : 0.99, // Extra mitochondria revealed by Mito Bloom mutation
+      unlockAt: i < 4 ? 0.1 : 0.99,
       mass,
       stiffness: 18 + Math.random() * 20,
       damping: 4.2 + Math.random() * 2.8,
@@ -380,7 +420,6 @@ export function createInitialState(config) {
     foods.push(createFoodMicrobe(world, fCfg, player.baseRadius * 2.4, 0, 0, camera.baseZoom));
   }
 
-  // Spawn 1 Growth Accelerator molecule right away so the player can discover it early
   const accelerators = [createAccelerator(world, aCfg, 0, 0, 260)];
 
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
@@ -447,7 +486,7 @@ export function createInitialState(config) {
       hitCooldown: 0,
       immuneBoostTimer: 0,
       hitFlash: 0,
-      upgrades: {}, // { mutationId: stackCount }
+      upgrades: {},
       nucleus: {
         mass: 2.0,
         stiffness: 16,
@@ -482,7 +521,6 @@ export function createInitialState(config) {
 }
 
 export function updateSimulation(state, input, config, dt) {
-  // Pause physics cleanly while the 3-card mutation picker is open
   if (state.mutationPicker && state.mutationPicker.active) {
     return;
   }
@@ -502,7 +540,6 @@ export function updateSimulation(state, input, config, dt) {
   const scope = state.microscope;
   state.time += dt;
 
-  // Derived upgrade stats
   const speedMult =
     1 + (u.extra_flagella || 0) * 0.1 + (u.mito_bloom || 0) * 0.08;
   const accelMult =
@@ -522,6 +559,7 @@ export function updateSimulation(state, input, config, dt) {
   const immuneDur = pCfg.immuneBoostDuration + (u.immune_plus || 0) * 0.35;
   const immuneMult = pCfg.immuneBoostMultiplier + (u.immune_plus || 0) * 0.12;
   const fleeRangeMult = 1 + (u.chromatic_shift || 0) * 0.22;
+  const maxCap = eCfg.maxAbsoluteRadius ?? 135;
 
   p.prevVx = p.vx;
   p.prevVy = p.vy;
@@ -561,7 +599,6 @@ export function updateSimulation(state, input, config, dt) {
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
-  // Thin elastic Petri dish edge so the cell can swim right up to the glass rim
   const distFromCenter = Math.hypot(p.x, p.y);
   const softStart = world.radius - world.wallSoftness - p.radius;
   const hardLimit = world.radius - p.radius * 0.86;
@@ -676,12 +713,11 @@ export function updateSimulation(state, input, config, dt) {
         state.mutationPicker.active = true;
         state.mutationPicker.choices = choices;
         state.soundEvents.push({ type: "mutation_open" });
-        return; // Freeze right on pickup so the picker feels crisp
+        return;
       }
     }
   }
 
-  // Adaptive Recovery: tiny steady growth while digesting prey
   if ((u.adaptive_recovery || 0) > 0 && p.digesting.length > 0 && p.targetRadius < pCfg.maxRadius) {
     p.targetRadius = Math.min(
       pCfg.maxRadius,
@@ -689,12 +725,30 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // Enemy cells with independent organelle inertia
+  // Enemy cells with mitosis, zoom-scaled detection, size cap & flank combat
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
   const edibleThreshold = p.radius * edibleRatio;
+  const zoomScale = 1 / Math.max(0.1, state.camera.zoom);
+  const detectRange = eCfg.detectRange * zoomScale;
+  const loseRange = eCfg.loseRange * zoomScale;
 
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
+
+    // Active mitosis division animation before splitting into two half-volume cells
+    if (e.state === "mitosis") {
+      e.mitosisProgress += dt / 1.15;
+      e.vx *= Math.max(0, 1 - 4.0 * dt);
+      e.vy *= Math.max(0, 1 - 4.0 * dt);
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      if (e.mitosisProgress >= 1) {
+        state.enemies.splice(i, 1);
+        splitEnemyByMitosis(e, state.enemies, maxCap);
+      }
+      continue;
+    }
+
     e.prevVx = e.vx;
     e.prevVy = e.vy;
 
@@ -717,10 +771,6 @@ export function updateSimulation(state, input, config, dt) {
       e.underCellAlpha = 0;
     }
 
-    const zoomScale = 1 / Math.max(0.1, state.camera.zoom);
-    const detectRange = eCfg.detectRange * zoomScale;
-    const loseRange = eCfg.loseRange * zoomScale;
-
     if (e.targetRadius <= edibleThreshold) {
       e.state = "edible";
     } else if (e.radius < p.radius * 0.96) {
@@ -734,7 +784,6 @@ export function updateSimulation(state, input, config, dt) {
     } else {
       e.state = "patrol";
     }
-
 
     let targetSpeed = eCfg.patrolSpeed;
     if (e.state === "chase") {
@@ -870,17 +919,25 @@ export function updateSimulation(state, input, config, dt) {
     }
 
     if (e.state !== "edible" && dist < p.radius + e.radius) {
-      if (p.radius >= e.radius && e.chipCooldown <= 0) {
-        const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14) * chipBonus;
-        e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
-        e.chipCooldown = eCfg.chipCooldown;
-        e.hitFlash = 1.0;
-        e.vx -= nx * eCfg.knockbackSpeed * knockbackMult;
-        e.vy -= ny * eCfg.knockbackSpeed * knockbackMult;
-        p.vx += nx * 70;
-        p.vy += ny * 70;
-        state.soundEvents.push({ type: "chip" });
-      } else if (e.radius > p.radius && p.hitCooldown <= 0) {
+      const angleFromEnemyToPlayer = Math.atan2(p.y - e.y, p.x - e.x);
+      const rearAngle = wrapAngle(e.heading + Math.PI);
+      const isFlanking = Math.abs(wrapAngle(angleFromEnemyToPlayer - rearAngle)) < 1.05;
+      const needsFlank = e.radius >= maxCap * 0.9 || e.armored;
+
+      if ((p.radius >= e.radius && !needsFlank) || isFlanking) {
+        if (e.chipCooldown <= 0) {
+          const flankBonus = isFlanking ? 1.35 : 1.0;
+          const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14) * chipBonus * flankBonus;
+          e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
+          e.chipCooldown = eCfg.chipCooldown;
+          e.hitFlash = 1.0;
+          e.vx -= nx * eCfg.knockbackSpeed * knockbackMult;
+          e.vy -= ny * eCfg.knockbackSpeed * knockbackMult;
+          p.vx += nx * 85;
+          p.vy += ny * 85;
+          state.soundEvents.push({ type: "chip" });
+        }
+      } else if (p.hitCooldown <= 0) {
         const playerLoss = p.targetRadius * (pCfg.damageRadiusLoss ?? 0.11) * dmgMult;
         p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - playerLoss);
         p.hitCooldown = pCfg.hitCooldown;
@@ -896,11 +953,11 @@ export function updateSimulation(state, input, config, dt) {
   // Pairwise enemy-to-enemy elastic bounce
   for (let i = 0; i < state.enemies.length; i++) {
     const a = state.enemies[i];
-    if (a.state === "edible") continue;
+    if (a.state === "edible" || a.state === "mitosis") continue;
 
     for (let j = i + 1; j < state.enemies.length; j++) {
       const b = state.enemies[j];
-      if (b.state === "edible") continue;
+      if (b.state === "edible" || b.state === "mitosis") continue;
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -939,8 +996,22 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  while (state.enemies.length < eCfg.count) {
-    state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380));
+  // Replace eaten enemies via mitosis of the current largest enemy in the dish
+  const activeDividers = state.enemies.filter((e) => e.state === "mitosis").length;
+  if (state.enemies.length + activeDividers < eCfg.count) {
+    let largest = null;
+    for (const candidate of state.enemies) {
+      if (candidate.state !== "mitosis" && candidate.state !== "edible") {
+        if (!largest || candidate.radius > largest.radius) largest = candidate;
+      }
+    }
+    if (largest) {
+      largest.state = "mitosis";
+      largest.mitosisProgress = 0;
+      largest.mitosisAxis = largest.heading + Math.PI * 0.5;
+    } else if (state.enemies.length === 0) {
+      state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380));
+    }
   }
 
   // Drifting food microbes + gentle pull from Bioluminescent Core mutation
