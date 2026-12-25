@@ -7,10 +7,10 @@
  *       INDEPENDENT per-organelle spring inertia for BOTH player and enemy
  *       cells, organic spring-driven engulfment with bouncy membrane
  *       snap-back, random Brownian enzyme swarms, smooth under-cell blur
- *       alpha, varied flagella, Growth Accelerator molecules, and the
- *       18-mutation upgrade engine.
- * HOW:  Updates player, enemies, food, molecules, camera, and magnification
- *       tier with zero DOM or Canvas references.
+ *       alpha, varied flagella, Growth Accelerator molecules, the 18-mutation
+ *       upgrade engine, DNA/RNA extraction counter, and the Final Boss phase.
+ * HOW:  Updates player, enemies, food, molecules, loose DNA strands, boss,
+ *       camera, and magnification tier with zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering
  *       and audio.
  */
@@ -170,7 +170,6 @@ function createEnemyCell(world, eCfg, paletteCount, playerX = 0, playerY = 0, pl
     radius = Math.max(18, playerRadius * scale);
   }
 
-  // Cap late-game enemy size so the dish never becomes overcrowded
   const maxCap = eCfg.maxAbsoluteRadius ?? 135;
   if (radius > maxCap) {
     radius = maxCap;
@@ -287,6 +286,43 @@ function splitEnemyByMitosis(parent, enemies, maxCap = 135) {
   enemies.push(makeDaughter(1), makeDaughter(-1));
 }
 
+function spawnBoss(state, config) {
+  const p = state.player;
+  const preset = config.activePreset || {};
+  const maxCap = config.enemies.maxAbsoluteRadius ?? 135;
+  const angle = Math.random() * Math.PI * 2;
+  const dist = Math.max(420, p.radius * 5.2);
+  const x = Math.max(-config.world.radius + 200, Math.min(config.world.radius - 200, p.x + Math.cos(angle) * dist));
+  const y = Math.max(-config.world.radius + 200, Math.min(config.world.radius - 200, p.y + Math.sin(angle) * dist));
+
+  const bossRadius = Math.min(maxCap * 1.15, Math.max(92, p.radius * 1.25));
+  const maxHp = preset.id === "virus" ? 5 : 6;
+
+  state.boss = {
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    heading: Math.atan2(p.y - y, p.x - x),
+    radius: bossRadius,
+    hp: maxHp,
+    maxHp,
+    dashCooldown: 3.0,
+    dashTimer: 0,
+    hitCooldown: 0,
+    hitFlash: 0,
+    phase: 0,
+    isVirus: preset.id === "virus",
+    flagella: [
+      createFlagellum(-0.35, 0, 16),
+      createFlagellum(0, 1, 18),
+      createFlagellum(0.35, 2, 16),
+    ],
+  };
+  state.mode = "boss";
+  state.soundEvents.push({ type: "mutation_open" });
+}
+
 function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
@@ -347,6 +383,7 @@ export function createInitialState(config) {
     microscope: mCfg,
     theme,
   } = config;
+  const preset = config.activePreset || {};
 
   const granules = [];
   for (let i = 0; i < 28; i++) {
@@ -458,6 +495,15 @@ export function createInitialState(config) {
 
   return {
     time: 0,
+    mode: "dish", // "dish" -> "boss" -> "dna_breaker" -> "cured"
+    dna: {
+      type: preset.dnaType || "DNA",
+      collected: 0,
+      goal: preset.dnaGoal ?? 0,
+      purity: 100,
+    },
+    dnaDrops: [],
+    boss: null,
     acceleratorTimer: aCfg.respawnDelay,
     mutationPicker: {
       active: false,
@@ -521,9 +567,8 @@ export function createInitialState(config) {
 }
 
 export function updateSimulation(state, input, config, dt) {
-  if (state.mutationPicker && state.mutationPicker.active) {
-    return;
-  }
+  if (state.mutationPicker && state.mutationPicker.active) return;
+  if (state.mode === "dna_breaker" || state.mode === "cured") return;
 
   const {
     world,
@@ -637,15 +682,9 @@ export function updateSimulation(state, input, config, dt) {
     p.internalOffsetY = p.nucleus.oy * 0.6;
   }
 
-  for (const g of p.granules) {
-    stepOrganelleInertia(g, ax, ay, dt, p.radius * 0.26);
-  }
-  for (const v of p.vacuoles) {
-    stepOrganelleInertia(v, ax, ay, dt, p.radius * 0.22);
-  }
-  for (const m of p.mitochondria) {
-    stepOrganelleInertia(m, ax, ay, dt, p.radius * 0.22);
-  }
+  for (const g of p.granules) stepOrganelleInertia(g, ax, ay, dt, p.radius * 0.26);
+  for (const v of p.vacuoles) stepOrganelleInertia(v, ax, ay, dt, p.radius * 0.22);
+  for (const m of p.mitochondria) stepOrganelleInertia(m, ax, ay, dt, p.radius * 0.22);
 
   const zoomOutRadius = scope.tierBaseRadius * mCfg.zoomOutTriggerRatio;
   const zoomInRadius = scope.tierBaseRadius * mCfg.zoomInTriggerRatio;
@@ -675,6 +714,162 @@ export function updateSimulation(state, input, config, dt) {
     1,
     Math.max(0, (p.radius - scope.tierBaseRadius) / (zoomOutRadius - scope.tierBaseRadius))
   );
+
+  // Loose DNA/RNA fragments dropped during boss hits
+  for (let i = state.dnaDrops.length - 1; i >= 0; i--) {
+    const d = state.dnaDrops[i];
+    d.life -= dt;
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    d.vx *= Math.max(0, 1 - 2.6 * dt);
+    d.vy *= Math.max(0, 1 - 2.6 * dt);
+    d.rot += dt * 1.8;
+
+    const dist = Math.hypot(d.x - p.x, d.y - p.y);
+    if (d.life <= 0) {
+      state.dnaDrops.splice(i, 1);
+    } else if (d.grabDelay <= 0 && dist <= p.radius + 20) {
+      state.dna.collected = Math.min(state.dna.goal, state.dna.collected + 1);
+      state.soundEvents.push({ type: "plop", isEnemy: false, sizeRatio: 1.4 });
+      state.dnaDrops.splice(i, 1);
+    } else if (d.grabDelay > 0) {
+      d.grabDelay -= dt;
+    }
+  }
+
+  // Final Boss update
+  if (state.boss) {
+    const b = state.boss;
+    b.phase += dt;
+    if (b.hitCooldown > 0) b.hitCooldown = Math.max(0, b.hitCooldown - dt);
+    if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 3.2);
+    b.dashCooldown -= dt;
+
+    const dx = p.x - b.x;
+    const dy = p.y - b.y;
+    const dist = Math.hypot(dx, dy) || 0.0001;
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    if (b.dashCooldown <= 0) {
+      b.dashTimer = 0.55;
+      b.dashCooldown = b.isVirus ? 2.6 : 3.4;
+      b.vx = nx * (b.isVirus ? 360 : 300);
+      b.vy = ny * (b.isVirus ? 360 : 300);
+    } else if (b.dashTimer > 0) {
+      b.dashTimer -= dt;
+    } else {
+      b.vx += nx * 185 * dt;
+      b.vy += ny * 185 * dt;
+      b.vx *= Math.max(0, 1 - 2.1 * dt);
+      b.vy *= Math.max(0, 1 - 2.1 * dt);
+      const maxSpd = b.isVirus ? 195 : 165;
+      const spd = Math.hypot(b.vx, b.vy);
+      if (spd > maxSpd) {
+        b.vx = (b.vx / spd) * maxSpd;
+        b.vy = (b.vy / spd) * maxSpd;
+      }
+    }
+
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+
+    const bSpd = Math.hypot(b.vx, b.vy);
+    if (bSpd > 8) {
+      b.heading += wrapAngle(Math.atan2(b.vy, b.vx) - b.heading) * Math.min(1, dt * 4.5);
+    }
+
+    const bd = Math.hypot(b.x, b.y);
+    const bLimit = world.radius - b.radius - 24;
+    if (bd > bLimit && bd > 0.0001) {
+      const bnx = b.x / bd;
+      const bny = b.y / bd;
+      b.x = bnx * bLimit;
+      b.y = bny * bLimit;
+      const dot = b.vx * bnx + b.vy * bny;
+      if (dot > 0) {
+        b.vx -= 2 * dot * bnx;
+        b.vy -= 2 * dot * bny;
+      }
+    }
+
+    // Trailing boss flagella
+    const bBackX = -Math.cos(b.heading);
+    const bBackY = -Math.sin(b.heading);
+    const bPerpX = -bBackY;
+    const bPerpY = bBackX;
+    for (let f = 0; f < b.flagella.length; f++) {
+      const flag = b.flagella[f];
+      const nodes = flag.nodes;
+      const sideOffset = flag.anchorOffset * b.radius;
+      nodes[0].x = b.x + bBackX * (b.radius * 0.88) + bPerpX * sideOffset;
+      nodes[0].y = b.y + bBackY * (b.radius * 0.88) + bPerpY * sideOffset;
+      const segLen = b.radius * 0.1;
+      for (let n = 1; n < nodes.length; n++) {
+        const prev = nodes[n - 1];
+        const curr = nodes[n];
+        const t = n / (nodes.length - 1);
+        const wave = Math.sin(t * 5 - state.time * 9 + f * 1.4) * 1.6 * t;
+        curr.x += (bPerpX * wave + bBackX * 0.8) * dt * 26;
+        curr.y += (bPerpY * wave + bBackY * 0.8) * dt * 26;
+        const fdx = curr.x - prev.x;
+        const fdy = curr.y - prev.y;
+        const fdist = Math.hypot(fdx, fdy) || 0.0001;
+        curr.x = prev.x + (fdx / fdist) * segLen;
+        curr.y = prev.y + (fdy / fdist) * segLen;
+      }
+    }
+
+    // Boss combat: flank from behind to damage it!
+    if (dist < p.radius + b.radius) {
+      const angleFromBossToPlayer = Math.atan2(p.y - b.y, p.x - b.x);
+      const rearAngle = wrapAngle(b.heading + Math.PI);
+      const isFlanking = Math.abs(wrapAngle(angleFromBossToPlayer - rearAngle)) < 1.15;
+
+      if (isFlanking && b.hitCooldown <= 0) {
+        b.hp -= 1;
+        b.hitCooldown = 0.7;
+        b.hitFlash = 1.0;
+        b.vx -= nx * 160;
+        b.vy -= ny * 160;
+        p.vx += nx * 130;
+        p.vy += ny * 130;
+        state.soundEvents.push({ type: "chip" });
+
+        if (b.hp <= 0) {
+          state.dna.purity = state.dna.goal > 0
+            ? Math.max(40, Math.round((state.dna.collected / state.dna.goal) * 100))
+            : 100;
+          state.boss = null;
+          state.mode = "dna_breaker";
+          state.soundEvents.push({ type: "mutation_open" });
+          return;
+        }
+      } else if (p.hitCooldown <= 0) {
+        p.hitCooldown = pCfg.hitCooldown;
+        p.immuneBoostTimer = immuneDur;
+        p.hitFlash = 1.0;
+        p.vx += nx * pCfg.knockbackSpeed * 1.15;
+        p.vy += ny * pCfg.knockbackSpeed * 1.15;
+        state.soundEvents.push({ type: "boost" });
+
+        // Burst 1 loose DNA/RNA strand out of the player cell
+        if (state.dna.collected > 1) {
+          state.dna.collected -= 1;
+          const burstAng = Math.atan2(p.y - b.y, p.x - b.x) + (Math.random() - 0.5) * 1.4;
+          state.dnaDrops.push({
+            x: p.x + Math.cos(burstAng) * (p.radius + 12),
+            y: p.y + Math.sin(burstAng) * (p.radius + 12),
+            vx: Math.cos(burstAng) * 165,
+            vy: Math.sin(burstAng) * 165,
+            rot: Math.random() * Math.PI * 2,
+            life: 11.0,
+            grabDelay: 0.7,
+          });
+        }
+      }
+    }
+  }
 
   // Growth Accelerator molecule spawning & pickup
   if (state.accelerators.length < aCfg.maxActive) {
@@ -735,7 +930,6 @@ export function updateSimulation(state, input, config, dt) {
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
 
-    // Active mitosis division animation before splitting into two half-volume cells
     if (e.state === "mitosis") {
       e.mitosisProgress += dt / 1.15;
       e.vx *= Math.max(0, 1 - 4.0 * dt);
@@ -830,19 +1024,9 @@ export function updateSimulation(state, input, config, dt) {
 
     const eax = (e.vx - e.prevVx) / safeDt;
     const eay = (e.vy - e.prevVy) / safeDt;
-    if (e.nucleus) {
-      stepOrganelleInertia(e.nucleus, eax, eay, dt, e.radius * 0.24);
-    }
-    if (e.granules) {
-      for (const g of e.granules) {
-        stepOrganelleInertia(g, eax, eay, dt, e.radius * 0.26);
-      }
-    }
-    if (e.vacuoles) {
-      for (const v of e.vacuoles) {
-        stepOrganelleInertia(v, eax, eay, dt, e.radius * 0.22);
-      }
-    }
+    if (e.nucleus) stepOrganelleInertia(e.nucleus, eax, eay, dt, e.radius * 0.24);
+    if (e.granules) for (const g of e.granules) stepOrganelleInertia(g, eax, eay, dt, e.radius * 0.26);
+    if (e.vacuoles) for (const v of e.vacuoles) stepOrganelleInertia(v, eax, eay, dt, e.radius * 0.22);
 
     const ed = Math.hypot(e.x, e.y);
     const eLimit = world.radius - e.radius - 16;
@@ -950,7 +1134,6 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Pairwise enemy-to-enemy elastic bounce
   for (let i = 0; i < state.enemies.length; i++) {
     const a = state.enemies[i];
     if (a.state === "edible" || a.state === "mitosis") continue;
@@ -996,7 +1179,6 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Replace eaten enemies via mitosis of the current largest enemy in the dish
   const activeDividers = state.enemies.filter((e) => e.state === "mitosis").length;
   if (state.enemies.length + activeDividers < eCfg.count) {
     let largest = null;
@@ -1014,7 +1196,6 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Drifting food microbes + gentle pull from Bioluminescent Core mutation
   const grabLimit = p.radius + grabRange;
   const pullLevel = u.biolum_core || 0;
   for (let i = state.foods.length - 1; i >= 0; i--) {
@@ -1079,7 +1260,6 @@ export function updateSimulation(state, input, config, dt) {
     );
   }
 
-  // Fluid, organic engulfment with bouncy elastic membrane snap-back impulse
   const bonusEnzymes = (u.hyper_enzymes || 0) * 3;
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
@@ -1211,13 +1391,19 @@ export function updateSimulation(state, input, config, dt) {
     }
 
     if (v.progress >= 1) {
+      // Extract DNA/RNA sequence when finishing digestion of an enemy cell
+      if (v.kind === "enemy" && state.dna.goal > 0 && state.mode === "dish") {
+        state.dna.collected = Math.min(state.dna.goal, state.dna.collected + 1);
+        if (state.dna.collected >= state.dna.goal && !state.boss) {
+          spawnBoss(state, config);
+        }
+      }
       p.digesting.splice(i, 1);
     }
   }
 
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 5.2);
 
-  // Spring-damped squishy soft-body membrane (bouncy damping = 6.2)
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
