@@ -4,12 +4,13 @@
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       drifting food microbes, glowing hexagonal Growth Accelerator molecules,
  *       pulsing exploding DNA/RNA fragments, the Apex Pathogen boss (with
- *       structural membrane/spike/organelle health), 3D wireframe viruses,
- *       elastic double-walled bacteria & parasites with cilia/flagella/internals,
- *       follow-the-leader organic worm spines, preserved shapes during
- *       phagocytosis & digestion, player cell with smooth U-shaped phagocytic
- *       cup & front-90° deliberate grab arc, all visual mutations, Brownian
- *       enzyme clouds, immune boost halo, and microscope HUD.
+ *       structural membrane/spike/organelle health), 2D elastic spiked viruses
+ *       (with floating capsid & coiled RNA chains), double-walled bacteria &
+ *       parasites with cilia/flagella/internals, follow-the-leader organic worm
+ *       spines, preserved shapes during phagocytosis & digestion, player cell
+ *       with smooth U-shaped phagocytic cup & front-90° deliberate grab arc,
+ *       cytokine spore clouds, all visual mutations, Brownian enzyme clouds,
+ *       immune boost halo, and microscope HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -416,7 +417,9 @@ function draw2DSphericalVirus(ctx, r, time, phase, pal, armored, hitFlash, extra
     ctx.beginPath();
     for (let t = -1; t <= 1; t += 0.14) {
       const rx = t * r * 0.36;
-      const ry = Math.sin(t * 5.2 + time * 2.4 + strand * Math.PI + phase) * r * 0.18 + (strand === 0 ? -r * 0.08 : r * 0.08);
+      const ry =
+        Math.sin(t * 5.2 + time * 2.4 + strand * Math.PI + phase) * r * 0.18 +
+        (strand === 0 ? -r * 0.08 : r * 0.08);
       if (t === -1) ctx.moveTo(rx, ry);
       else ctx.lineTo(rx, ry);
     }
@@ -445,16 +448,7 @@ function drawEnemyShape(
   ctx.translate(x, y);
 
   if (shapeType === "spherical") {
-    draw2DSphericalVirus(
-      ctx,
-      r,
-      time,
-      phase,
-      pal,
-      armored,
-      hitFlash,
-      extra
-    );
+    draw2DSphericalVirus(ctx, r, time, phase, pal, armored, hitFlash, extra);
     ctx.restore();
     return;
   }
@@ -469,7 +463,6 @@ function drawEnemyShape(
   ctx.lineWidth = armored ? 2.1 : 1.25;
 
   if (shapeType === "giardia") {
-    // Double-walled teardrop Giardia duodenalis with signature twin nuclei
     const outer = [];
     const count = 24;
     for (let i = 0; i < count; i++) {
@@ -494,7 +487,6 @@ function drawEnemyShape(
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Twin Giardia nuclei
     for (const s of [-1, 1]) {
       const nx = r * 0.32 + (extra?.nucleus?.ox ?? 0) * 0.5;
       const ny = s * r * 0.25 + (extra?.nucleus?.oy ?? 0) * 0.5;
@@ -509,7 +501,6 @@ function drawEnemyShape(
       ctx.fill();
     }
   } else if (shapeType === "microfilaria" || shapeType === "nematode") {
-    // Organic follow-the-leader worm drawn in world space via extra.spine
     ctx.restore();
     ctx.save();
     ctx.lineCap = "round";
@@ -571,7 +562,6 @@ function drawEnemyShape(
     }
     ctx.stroke();
   } else {
-    // Double-walled elastic cocci cell (supports organic mitosis peanut pinch)
     const pts = [];
     const count = 24;
     for (let i = 0; i < count; i++) {
@@ -610,7 +600,6 @@ function drawBoss(ctx, b, time) {
 
   drawTrailingFlagella(ctx, b.flagella, `rgba(255, 130, 155, ${(0.25 + hpRatio * 0.45).toFixed(2)})`);
 
-  // Structural health #1: Corona spikes fade & drop off as HP decreases
   const maxSpikes = b.isVirus ? 16 : 12;
   const activeSpikes = Math.max(2, Math.round(maxSpikes * hpRatio));
   ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.95)" : "rgba(255, 115, 145, 0.82)";
@@ -631,7 +620,6 @@ function drawBoss(ctx, b, time) {
     ctx.fill();
   }
 
-  // Structural health #2: Membrane thickness & glow visibly weaken with HP
   const pts = [];
   const count = 32;
   for (let i = 0; i < count; i++) {
@@ -655,7 +643,6 @@ function drawBoss(ctx, b, time) {
   ctx.lineWidth = 1.1 + hpRatio * 3.2;
   ctx.stroke();
 
-  // Structural health #3: Internal organelle cores drop off as HP falls
   const coreCount = Math.max(1, Math.round(b.hp));
   for (let i = 0; i < coreCount; i++) {
     const ca = (i / Math.max(1, coreCount)) * Math.PI * 2 + time * 0.55;
@@ -722,7 +709,6 @@ function drawEnemyCell(ctx, e, time, theme) {
     e
   );
 
-  // Add soft cilia fringe & independent sloshing internals for bacteria & parasite cells
   if (isCellLike) {
     const ciliaCount = 18;
     ctx.strokeStyle = pal.ciliaStroke;
@@ -875,6 +861,36 @@ function drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme, erLevel
   }
 
   ctx.restore();
+}
+
+function drawCytokineClouds(ctx, clouds, time) {
+  if (!clouds || clouds.length === 0) return;
+  for (const c of clouds) {
+    const alpha = Math.max(0, Math.min(1, c.life / c.maxLife));
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    const g = ctx.createRadialGradient(0, 0, c.radius * 0.1, 0, 0, c.radius);
+    g.addColorStop(0, `rgba(120, 255, 220, ${(alpha * 0.22).toFixed(3)})`);
+    g.addColorStop(0.7, `rgba(120, 240, 255, ${(alpha * 0.12).toFixed(3)})`);
+    g.addColorStop(1, "rgba(120, 240, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, c.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(185, 255, 240, ${(alpha * 0.85).toFixed(3)})`;
+    for (const s of c.spores) {
+      const a = s.angle + time * s.speed * 0.45;
+      const dist = c.radius * (s.dist + (1 - alpha) * 0.55);
+      const sx = Math.cos(a) * dist + Math.sin(time * 3 + s.phase) * 3;
+      const sy = Math.sin(a) * dist + Math.cos(time * 3 + s.phase) * 3;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 }
 
 function drawPlayerCell(ctx, state, config) {
@@ -1365,6 +1381,7 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
   if (boss) {
     drawBoss(ctx, boss, time);
   }
+  drawCytokineClouds(ctx, state.cytokineClouds, time);
   drawPlayerCell(ctx, state, config);
 
   ctx.restore();
