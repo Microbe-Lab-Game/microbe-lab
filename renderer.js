@@ -327,92 +327,102 @@ function drawTrailingFlagella(ctx, flagella, strokeColor) {
   }
 }
 
-// 3D wireframe sphere projection for spherical viruses (e.g., Coronavirus)
-function draw3DWireframeVirus(ctx, r, rotX, rotY, pal, armored, hitFlash) {
-  const cosY = Math.cos(rotY);
-  const sinY = Math.sin(rotY);
-  const cosX = Math.cos(rotX);
-  const sinX = Math.sin(rotX);
+// 2D elastic circular virus envelope with outer spike glycoproteins,
+// floating capsid shell, and coiled RNA chains (no nucleus/mitochondria)
+function draw2DSphericalVirus(ctx, r, time, phase, pal, armored, hitFlash, extra) {
+  const count = 24;
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2;
+    // Firmer than the player cell (~45% of normal wobble) without being rigid
+    const rawWobble = extra?.membraneOffsets
+      ? extra.membraneOffsets[i % extra.membraneOffsets.length] * 0.45
+      : Math.sin(theta * 3 + time * 2.1 + phase) * 0.018;
+    const lr = r * (1 + rawWobble);
+    pts.push({
+      x: Math.cos(theta) * lr,
+      y: Math.sin(theta) * lr,
+    });
+  }
 
-  const project = (x, y, z) => {
-    const x1 = x * cosY - z * sinY;
-    const z1 = x * sinY + z * cosY;
-    const y2 = y * cosX - z1 * sinX;
-    const z2 = y * sinX + z1 * cosX;
-    return { x: x1 * r, y: y2 * r, z: z2 };
-  };
-
-  const baseColor = hitFlash > 0.1 ? "255, 255, 255" : "180, 238, 255";
-
-  // Subtle internal glow
   const grad = ctx.createRadialGradient(-r * 0.15, -r * 0.15, r * 0.08, 0, 0, r * 1.15);
   grad.addColorStop(0, pal.coreGlow);
-  grad.addColorStop(1, "rgba(0,0,0,0)");
+  grad.addColorStop(1, pal.edgeFill);
   ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.strokeStyle = hitFlash > 0.1 ? "rgba(255, 255, 255, 0.96)" : pal.membraneStroke;
+  ctx.lineWidth = armored ? 2.2 : 1.35;
 
-  // Latitude rings
-  ctx.lineWidth = armored ? 1.5 : 1.0;
-  for (const lat of [-0.55, 0, 0.55]) {
-    const ringR = Math.sqrt(1 - lat * lat);
-    for (let i = 0; i < 16; i++) {
-      const a0 = (i / 16) * Math.PI * 2;
-      const a1 = ((i + 1) / 16) * Math.PI * 2;
-      const p0 = project(Math.cos(a0) * ringR, lat, Math.sin(a0) * ringR);
-      const p1 = project(Math.cos(a1) * ringR, lat, Math.sin(a1) * ringR);
-      const depth = ((p0.z + p1.z) * 0.5 + 1) * 0.5;
-      ctx.strokeStyle = `rgba(${baseColor}, ${(0.18 + depth * 0.65).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-    }
-  }
-
-  // Longitude meridians
-  for (let m = 0; m < 4; m++) {
-    const lon = (m / 4) * Math.PI;
-    for (let i = 0; i < 16; i++) {
-      const a0 = (i / 16) * Math.PI * 2;
-      const a1 = ((i + 1) / 16) * Math.PI * 2;
-      const p0 = project(Math.cos(a0) * Math.cos(lon), Math.sin(a0), Math.cos(a0) * Math.sin(lon));
-      const p1 = project(Math.cos(a1) * Math.cos(lon), Math.sin(a1), Math.cos(a1) * Math.sin(lon));
-      const depth = ((p0.z + p1.z) * 0.5 + 1) * 0.5;
-      ctx.strokeStyle = `rgba(${baseColor}, ${(0.16 + depth * 0.6).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-    }
-  }
-
-  // 3D spike glycoproteins radiating outward
-  const spikes = 12;
+  // Club-shaped spike glycoproteins around the outer envelope
+  const spikes = 14;
   for (let i = 0; i < spikes; i++) {
-    const y = 1 - (i / (spikes - 1)) * 2;
-    const rr = Math.sqrt(Math.max(0, 1 - y * y));
-    const theta = i * 2.39996;
-    const ux = Math.cos(theta) * rr;
-    const uz = Math.sin(theta) * rr;
-    const p0 = project(ux * 0.9, y * 0.9, uz * 0.9);
-    const p1 = project(ux * 1.24, y * 1.24, uz * 1.24);
-    const depth = (p1.z + 1) * 0.5;
-    ctx.strokeStyle = `rgba(${baseColor}, ${(0.25 + depth * 0.72).toFixed(2)})`;
-    ctx.lineWidth = armored ? 1.8 : 1.2;
+    const a = (i / spikes) * Math.PI * 2 + Math.sin(time * 1.6 + phase + i) * 0.04;
+    const x0 = Math.cos(a) * r * 0.98;
+    const y0 = Math.sin(a) * r * 0.98;
+    const x1 = Math.cos(a) * r * 1.24;
+    const y1 = Math.sin(a) * r * 1.24;
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
 
-    ctx.fillStyle = pal.membraneStroke;
-    ctx.globalAlpha = 0.3 + depth * 0.68;
     ctx.beginPath();
-    ctx.arc(p1.x, p1.y, Math.max(1.4, r * 0.09 * (0.7 + depth * 0.5)), 0, Math.PI * 2);
+    ctx.arc(x1, y1, Math.max(1.8, r * 0.095), 0, Math.PI * 2);
+    ctx.fillStyle = hitFlash > 0.1 ? "rgba(255,255,255,0.95)" : pal.membraneStroke;
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
+
+  // Outer & inner lipid envelope
+  ctx.fillStyle = grad;
+  traceSmoothClosedLoop(ctx, pts);
+  ctx.fill();
+  ctx.stroke();
+
+  const innerPts = getInsetPoints(pts, 2.2);
+  traceSmoothClosedLoop(ctx, innerPts);
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  ctx.restore();
+
+  // Floating internal capsid + coiled RNA chains driven by spring inertia
+  const ox = extra?.nucleus?.ox ?? 0;
+  const oy = extra?.nucleus?.oy ?? 0;
+
+  ctx.save();
+  ctx.translate(ox * 0.85, oy * 0.85);
+  ctx.rotate(time * 0.25 + phase);
+
+  // Subtle hexagonal inner capsid
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = pal.nucleusCore;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const ca = (i / 6) * Math.PI * 2;
+    const cr = r * 0.48;
+    if (i === 0) ctx.moveTo(Math.cos(ca) * cr, Math.sin(ca) * cr);
+    else ctx.lineTo(Math.cos(ca) * cr, Math.sin(ca) * cr);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  // 2 coiled single-strand RNA ribbons floating inside the capsid
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = Math.max(1.2, r * 0.055);
+  ctx.lineCap = "round";
+  for (let strand = 0; strand < 2; strand++) {
+    ctx.strokeStyle = strand === 0 ? pal.nucleusCore : pal.nucleusGlow;
+    ctx.beginPath();
+    for (let t = -1; t <= 1; t += 0.14) {
+      const rx = t * r * 0.36;
+      const ry = Math.sin(t * 5.2 + time * 2.4 + strand * Math.PI + phase) * r * 0.18 + (strand === 0 ? -r * 0.08 : r * 0.08);
+      if (t === -1) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // Shared silhouette renderer used for live enemies AND preserved inside player vacuoles
