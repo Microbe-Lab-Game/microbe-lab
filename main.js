@@ -1,8 +1,8 @@
 /**
  * main.js
  * WHAT: Entry point that connects config, simulation, input, renderer, audio,
- *       the disease-preset Start Screen, and the 3-card Growth Accelerator
- *       mutation picker UI.
+ *       the disease-preset Start Screen, the 3-card Growth Accelerator
+ *       mutation picker UI, and the DNA/RNA Code-Breaker mini-game overlay.
  * HOW:  Sizes the canvas for high-DPI mobile displays, unlocks Web Audio on
  *       preset selection, merges the selected preset into an active config
  *       without mutating base CONFIG, adds mute & menu buttons, and runs the loop.
@@ -15,6 +15,7 @@ import { createInitialState, updateSimulation, applyMutation } from "./simulatio
 import { createInputHandler } from "./input.js";
 import { renderFrame } from "./renderer.js";
 import { createAudioEngine } from "./audio.js";
+import { createCodeBreaker } from "./codebreaker.js";
 
 const canvas = document.getElementById("game-canvas");
 const ctx = canvas.getContext("2d");
@@ -70,6 +71,17 @@ let gameStarted = false;
 const inputHandler = createInputHandler(canvas);
 const audio = createAudioEngine();
 
+const codeBreaker = createCodeBreaker({
+  onSound: (evt) => {
+    state.soundEvents.push(evt);
+    audio.update(state, 0.016);
+  },
+  onComplete: () => {
+    state.mode = "cured";
+    showStartScreen();
+  },
+});
+
 // Subtle translucent mute/unmute button in the top-right corner
 const muteBtn = document.createElement("button");
 muteBtn.textContent = "🔊";
@@ -87,7 +99,7 @@ Object.assign(muteBtn.style, {
   fontSize: "16px",
   lineHeight: "1",
   cursor: "pointer",
-  zIndex: "60",
+  zIndex: "80",
   backdropFilter: "blur(4px)",
 });
 muteBtn.addEventListener("pointerdown", (e) => {
@@ -114,7 +126,7 @@ Object.assign(menuBtn.style, {
   fontSize: "15px",
   lineHeight: "1",
   cursor: "pointer",
-  zIndex: "60",
+  zIndex: "80",
   backdropFilter: "blur(4px)",
   display: "none",
 });
@@ -262,7 +274,7 @@ function renderPresetCards() {
     btn.style.borderColor = `${preset.accent}55`;
     const goalText =
       preset.dnaGoal > 0
-        ? `Goal: ${preset.dnaGoal} ${preset.dnaType} sequences`
+        ? `Goal: ${preset.dnaGoal.toLocaleString()} ${preset.dnaType} bp`
         : "Endless observation • No boss";
     btn.innerHTML = `
       <div class="ml-card-top">
@@ -274,7 +286,7 @@ function renderPresetCards() {
     `;
     btn.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
-      audio.unlock(); // Unlocks Web Audio immediately on the start tap!
+      audio.unlock();
       startPreset(preset);
     });
     presetContainer.appendChild(btn);
@@ -287,6 +299,7 @@ function startPreset(preset) {
   gameStarted = true;
   pickerVisible = false;
   mutationOverlayEl.classList.remove("open");
+  codeBreaker.close();
   startOverlayEl.classList.remove("open");
   menuBtn.style.display = "block";
   if (statusEl) {
@@ -299,6 +312,7 @@ function showStartScreen() {
   gameStarted = false;
   pickerVisible = false;
   mutationOverlayEl.classList.remove("open");
+  codeBreaker.close();
   startOverlayEl.classList.add("open");
   menuBtn.style.display = "none";
   if (statusEl) {
@@ -373,6 +387,10 @@ function loop(now) {
       showMutationPicker(state.mutationPicker.choices);
     } else if (!state.mutationPicker.active && pickerVisible) {
       hideMutationPicker();
+    }
+
+    if (state.mode === "dna_breaker" && !codeBreaker.isActive()) {
+      codeBreaker.open(state);
     }
   }
 
