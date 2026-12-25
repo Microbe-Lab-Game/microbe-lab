@@ -445,14 +445,15 @@ function drawEnemyShape(
   ctx.translate(x, y);
 
   if (shapeType === "spherical") {
-    draw3DWireframeVirus(
+    draw2DSphericalVirus(
       ctx,
       r,
-      extra?.rotX ?? time * 0.45 + phase,
-      extra?.rotY ?? time * 0.85 + phase,
+      time,
+      phase,
       pal,
       armored,
-      hitFlash
+      hitFlash,
+      extra
     );
     ctx.restore();
     return;
