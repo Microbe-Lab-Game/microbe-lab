@@ -3,12 +3,13 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab.
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       drifting food microbes, glowing hexagonal Growth Accelerator molecules,
- *       loose DNA/RNA strand fragments, the Apex Pathogen final boss,
- *       matching-aesthetic enemy cells WITH independently sloshing internals,
- *       organic mitosis pinching animation, armored rim telegraphing,
- *       player cell with a smooth U-shaped phagocytic cup, all visual
- *       mutations, varied tapering flagella, random Brownian enzyme clouds,
- *       immune boost halo, and microscope magnification + DNA/RNA HUD.
+ *       pulsing exploding DNA/RNA fragments, the Apex Pathogen boss (with
+ *       structural membrane/spike/organelle health), distinct Virus / Bacteria /
+ *       Parasite enemy silhouettes preserved during phagocytosis & digestion,
+ *       organic mitosis pinching, player cell with smooth U-shaped phagocytic
+ *       cup, all visual mutations (including seamless membrane-glow chemo-sense),
+ *       varied tapering flagella, random Brownian enzyme clouds, immune boost
+ *       halo, and microscope magnification + base-pair (bp) HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -259,29 +260,21 @@ function drawAccelerator(ctx, a, time, theme, zoom) {
   ctx.restore();
 }
 
-function drawDnaDrop(ctx, d, time) {
-  const pulse = 0.75 + Math.sin(time * 7 + d.rot) * 0.25;
+function drawDnaHelixIcon(ctx, x, y, scale, rot, alpha = 1) {
   ctx.save();
-  ctx.translate(d.x, d.y);
-  ctx.rotate(d.rot);
-  ctx.globalAlpha = Math.min(1, d.life / 2.5) * pulse;
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
 
-  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 18);
-  glow.addColorStop(0, "rgba(120, 255, 220, 0.75)");
-  glow.addColorStop(1, "rgba(120, 255, 220, 0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(0, 0, 18, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = "rgba(180, 255, 235, 0.95)";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(175, 255, 235, 0.98)";
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
   ctx.moveTo(-10, -4);
   ctx.bezierCurveTo(-4, 6, 4, -6, 10, 4);
   ctx.stroke();
 
-  ctx.strokeStyle = "rgba(120, 210, 255, 0.95)";
+  ctx.strokeStyle = "rgba(120, 215, 255, 0.98)";
   ctx.beginPath();
   ctx.moveTo(-10, 4);
   ctx.bezierCurveTo(-4, -6, 4, 6, 10, -4);
@@ -290,79 +283,23 @@ function drawDnaDrop(ctx, d, time) {
   ctx.restore();
 }
 
-function drawBoss(ctx, b, time) {
-  const r = b.radius;
+function drawDnaDrop(ctx, d, time) {
+  const pulse = 0.72 + Math.sin(time * 8 + d.rot) * 0.28;
+  const glowR = 24 + pulse * 10;
   ctx.save();
+  ctx.translate(d.x, d.y);
+  ctx.globalAlpha = Math.min(1, d.life / 2.5);
 
-  drawTrailingFlagella(ctx, b.flagella, "rgba(255, 130, 155, 0.55)");
-
-  // Orbiting viral/pathogen corona spikes
-  const spikeCount = b.isVirus ? 14 : 10;
-  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.95)" : "rgba(255, 115, 145, 0.72)";
-  ctx.fillStyle = "rgba(255, 95, 135, 0.35)";
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < spikeCount; i++) {
-    const a = (i / spikeCount) * Math.PI * 2 + b.phase * 0.45;
-    const bx = b.x + Math.cos(a) * r;
-    const by = b.y + Math.sin(a) * r;
-    const tx = b.x + Math.cos(a) * (r + (b.isVirus ? 18 : 12));
-    const ty = b.y + Math.sin(a) * (r + (b.isVirus ? 18 : 12));
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(tx, ty);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(tx, ty, b.isVirus ? 3.8 : 2.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Main boss membrane
-  const pts = [];
-  const count = 32;
-  for (let i = 0; i < count; i++) {
-    const theta = (i / count) * Math.PI * 2;
-    const wobble = Math.sin(theta * 4 + time * 3.1) * 0.045;
-    const lr = r * (1 + wobble);
-    pts.push({
-      x: b.x + Math.cos(theta) * lr,
-      y: b.y + Math.sin(theta) * lr,
-    });
-  }
-
-  traceSmoothClosedLoop(ctx, pts);
-  const grad = ctx.createRadialGradient(b.x, b.y, r * 0.1, b.x, b.y, r * 1.25);
-  grad.addColorStop(0, "rgba(255, 90, 125, 0.34)");
-  grad.addColorStop(1, "rgba(110, 22, 48, 0.24)");
-  ctx.fillStyle = grad;
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, glowR);
+  glow.addColorStop(0, `rgba(120, 255, 225, ${(0.85 * pulse).toFixed(2)})`);
+  glow.addColorStop(0.5, `rgba(80, 215, 255, ${(0.35 * pulse).toFixed(2)})`);
+  glow.addColorStop(1, "rgba(120, 255, 220, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, glowR, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.98)" : "rgba(255, 165, 185, 0.92)";
-  ctx.lineWidth = 2.6;
-  ctx.stroke();
-
-  // Boss nucleus
-  const nucGrad = ctx.createRadialGradient(b.x, b.y, r * 0.05, b.x, b.y, r * 0.38);
-  nucGrad.addColorStop(0, "rgba(255, 225, 235, 0.96)");
-  nucGrad.addColorStop(0.6, "rgba(255, 90, 130, 0.72)");
-  nucGrad.addColorStop(1, "rgba(255, 90, 130, 0)");
-  ctx.fillStyle = nucGrad;
-  ctx.beginPath();
-  ctx.arc(b.x, b.y, r * 0.38, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Boss HP arc
-  const hpRatio = Math.max(0, b.hp / b.maxHp);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(b.x, b.y, r + 26, -Math.PI * 0.75, Math.PI * 0.75);
-  ctx.stroke();
-
-  ctx.strokeStyle = "rgba(255, 105, 140, 0.95)";
-  ctx.beginPath();
-  ctx.arc(b.x, b.y, r + 26, -Math.PI * 0.75, -Math.PI * 0.75 + Math.PI * 1.5 * hpRatio);
-  ctx.stroke();
-
+  drawDnaHelixIcon(ctx, 0, 0, 1.0 + pulse * 0.12, d.rot, 1);
   ctx.restore();
 }
 
@@ -390,41 +327,299 @@ function drawTrailingFlagella(ctx, flagella, strokeColor) {
   }
 }
 
+// Shared silhouette renderer used for live enemies AND preserved inside player vacuoles!
+function drawEnemyShape(ctx, shapeType, x, y, r, heading, time, phase, pal, mitosis = null, armored = false, hitFlash = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(heading);
+
+  const grad = ctx.createRadialGradient(-r * 0.15, -r * 0.15, r * 0.08, 0, 0, r * 1.25);
+  grad.addColorStop(0, pal.coreGlow);
+  grad.addColorStop(1, pal.edgeFill);
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = hitFlash > 0.1 ? "rgba(255, 255, 255, 0.96)" : pal.membraneStroke;
+  ctx.lineWidth = armored ? 2.1 : 1.2;
+
+  if (shapeType === "spherical") {
+    // Spherical virus with surface spike glycoproteins
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const spikes = 10;
+    for (let i = 0; i < spikes; i++) {
+      const a = (i / spikes) * Math.PI * 2 + time * 0.35;
+      const x0 = Math.cos(a) * r * 0.88;
+      const y0 = Math.sin(a) * r * 0.88;
+      const x1 = Math.cos(a) * r * 1.15;
+      const y1 = Math.sin(a) * r * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x1, y1, Math.max(1.2, r * 0.08), 0, Math.PI * 2);
+      ctx.fillStyle = pal.membraneStroke;
+      ctx.fill();
+    }
+  } else if (shapeType === "polyhedral") {
+    // Icosahedral / hexagonal capsid
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.4;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.stroke();
+  } else if (shapeType === "helical") {
+    // Coiled helical virus rod
+    ctx.lineWidth = Math.max(1.6, r * 0.28);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let t = -1; t <= 1; t += 0.14) {
+      const hx = t * r * 1.15;
+      const hy = Math.sin(t * 7 + time * 4 + phase) * r * 0.26;
+      if (t === -1) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.stroke();
+  } else if (shapeType === "bacteriophage") {
+    // Faceted head, tail sheath, and spindly landing legs
+    const hr = r * 0.56;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const px = r * 0.35 + Math.cos(a) * hr;
+      const py = Math.sin(a) * hr;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sheath
+    ctx.fillRect(-r * 0.55, -r * 0.12, r * 0.55, r * 0.24);
+    ctx.strokeRect(-r * 0.55, -r * 0.12, r * 0.55, r * 0.24);
+
+    // Tail fibers / legs
+    ctx.beginPath();
+    for (const s of [-1, 1]) {
+      ctx.moveTo(-r * 0.55, s * r * 0.1);
+      ctx.lineTo(-r * 0.85, s * r * 0.52);
+      ctx.lineTo(-r * 1.15, s * r * 0.72);
+    }
+    ctx.stroke();
+  } else if (shapeType === "bacilli") {
+    // Capsule-shaped bacterium
+    const hw = r * 1.15;
+    const hh = r * 0.52;
+    ctx.beginPath();
+    ctx.roundRect(-hw, -hh, hw * 2, hh * 2, hh);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    ctx.roundRect(-hw + 2.5, -hh + 2.5, hw * 2 - 5, hh * 2 - 5, Math.max(1, hh - 2.5));
+    ctx.stroke();
+  } else if (shapeType === "spiral") {
+    // Spirillum corkscrew bacterium
+    ctx.lineWidth = Math.max(1.8, r * 0.34);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let t = -1; t <= 1; t += 0.12) {
+      const sx = t * r * 1.25;
+      const sy = Math.sin(t * 6.5 - time * 5 + phase) * r * 0.3;
+      if (t === -1) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  } else if (shapeType === "giardia") {
+    // Teardrop Giardia duodenalis with signature twin nuclei
+    ctx.beginPath();
+    ctx.moveTo(r * 1.05, 0);
+    ctx.bezierCurveTo(r * 0.9, r * 0.82, -r * 0.45, r * 0.7, -r * 1.05, 0);
+    ctx.bezierCurveTo(-r * 0.45, -r * 0.7, r * 0.9, -r * 0.82, r * 1.05, 0);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = pal.nucleusCore;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(r * 0.28, s * r * 0.24, Math.max(1.4, r * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (shapeType === "chilomastix") {
+    // Pear-shaped Chilomastix mesnili with subtle spiral groove
+    ctx.beginPath();
+    ctx.moveTo(r * 0.95, 0);
+    ctx.quadraticCurveTo(r * 0.4, r * 0.78, -r * 0.35, r * 0.45);
+    ctx.quadraticCurveTo(-r * 1.0, r * 0.15, -r * 1.2, 0);
+    ctx.quadraticCurveTo(-r * 1.0, -r * 0.15, -r * 0.35, -r * 0.45);
+    ctx.quadraticCurveTo(r * 0.4, -r * 0.78, r * 0.95, 0);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.45, -r * 0.2);
+    ctx.quadraticCurveTo(-r * 0.1, r * 0.1, -r * 0.75, -r * 0.08);
+    ctx.stroke();
+  } else if (shapeType === "microfilaria" || shapeType === "nematode") {
+    // Undulating tapered worm silhouette
+    const isNem = shapeType === "nematode";
+    ctx.lineCap = "round";
+    const segs = 12;
+    const len = r * (isNem ? 1.55 : 1.35);
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      const x0 = (t0 * 2 - 1) * len;
+      const y0 = Math.sin(t0 * 5.5 - time * 5.2 + phase) * r * (isNem ? 0.32 : 0.24);
+      const x1 = (t1 * 2 - 1) * len;
+      const y1 = Math.sin(t1 * 5.5 - time * 5.2 + phase) * r * (isNem ? 0.32 : 0.24);
+      const taper = Math.sin(t0 * Math.PI);
+      ctx.lineWidth = Math.max(1.0, r * (isNem ? 0.36 : 0.22) * taper);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+  } else {
+    // Default soft-body cocci cell (supports organic mitosis peanut pinch)
+    const pts = [];
+    const count = 24;
+    for (let i = 0; i < count; i++) {
+      const theta = (i / count) * Math.PI * 2;
+      const wobble =
+        Math.sin(theta * 3 + time * 2.1 + phase) * 0.04 +
+        Math.cos(theta * 5 - time * 1.4 + phase) * 0.02;
+      let lr = r * (1 + wobble);
+      if (mitosis) {
+        const mp = mitosis.progress ?? 0;
+        const rel = theta - ((mitosis.axis ?? 0) - heading);
+        const stretch = Math.cos(rel * 2) * (0.36 * mp);
+        const pinch = -Math.pow(Math.abs(Math.sin(rel)), 2.2) * (0.58 * mp * mp);
+        lr *= 1 + stretch + pinch;
+      }
+      pts.push({ x: Math.cos(theta) * lr, y: Math.sin(theta) * lr });
+    }
+    traceSmoothClosedLoop(ctx, pts);
+    ctx.fill();
+    ctx.stroke();
+
+    const innerPts = getInsetPoints(pts, 2.0);
+    traceSmoothClosedLoop(ctx, innerPts);
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawBoss(ctx, b, time) {
+  const r = b.radius;
+  const hpRatio = Math.max(0, b.hp / b.maxHp);
+  ctx.save();
+
+  drawTrailingFlagella(ctx, b.flagella, `rgba(255, 130, 155, ${(0.25 + hpRatio * 0.45).toFixed(2)})`);
+
+  // Structural health #1: Corona spikes fade & drop off as HP decreases
+  const maxSpikes = b.isVirus ? 16 : 12;
+  const activeSpikes = Math.max(2, Math.round(maxSpikes * hpRatio));
+  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.95)" : "rgba(255, 115, 145, 0.82)";
+  ctx.fillStyle = "rgba(255, 95, 135, 0.42)";
+  ctx.lineWidth = 1.1 + hpRatio * 1.1;
+  for (let i = 0; i < activeSpikes; i++) {
+    const a = (i / activeSpikes) * Math.PI * 2 + b.phase * 0.45;
+    const bx = b.x + Math.cos(a) * r;
+    const by = b.y + Math.sin(a) * r;
+    const tx = b.x + Math.cos(a) * (r + (b.isVirus ? 18 : 12) * (0.65 + hpRatio * 0.35));
+    const ty = b.y + Math.sin(a) * (r + (b.isVirus ? 18 : 12) * (0.65 + hpRatio * 0.35));
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tx, ty, b.isVirus ? 3.8 : 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Main boss membrane — structural health #2: thickness & glow visibly weaken with HP
+  const pts = [];
+  const count = 32;
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2;
+    const wobble = Math.sin(theta * 4 + time * 3.1) * (0.04 + (1 - hpRatio) * 0.04);
+    const lr = r * (1 + wobble);
+    pts.push({
+      x: b.x + Math.cos(theta) * lr,
+      y: b.y + Math.sin(theta) * lr,
+    });
+  }
+
+  traceSmoothClosedLoop(ctx, pts);
+  const grad = ctx.createRadialGradient(b.x, b.y, r * 0.1, b.x, b.y, r * 1.25);
+  grad.addColorStop(0, `rgba(255, 90, 125, ${(0.14 + hpRatio * 0.24).toFixed(2)})`);
+  grad.addColorStop(1, "rgba(110, 22, 48, 0.24)");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.98)" : "rgba(255, 165, 185, 0.92)";
+  ctx.lineWidth = 1.1 + hpRatio * 3.2; // Thick armored wall thins out cleanly as you damage it
+  ctx.stroke();
+
+  // Structural health #3: Internal organelle cores drop off as HP falls
+  const coreCount = Math.max(1, Math.round(b.hp));
+  for (let i = 0; i < coreCount; i++) {
+    const ca = (i / Math.max(1, coreCount)) * Math.PI * 2 + time * 0.55;
+    const cd = coreCount === 1 ? 0 : r * 0.34;
+    const cx = b.x + Math.cos(ca) * cd;
+    const cy = b.y + Math.sin(ca) * cd;
+    const cr = r * (0.16 + hpRatio * 0.08);
+    const cg = ctx.createRadialGradient(cx, cy, cr * 0.1, cx, cy, cr * 1.4);
+    cg.addColorStop(0, "rgba(255, 225, 235, 0.95)");
+    cg.addColorStop(0.6, "rgba(255, 90, 130, 0.7)");
+    cg.addColorStop(1, "rgba(255, 90, 130, 0)");
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, cr * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 function drawEnemyCell(ctx, e, time, theme) {
   const pal = theme.enemyPalettes[e.paletteIndex % theme.enemyPalettes.length];
   const r = e.radius;
-  const pts = [];
-  const count = 24;
-
   const blurAmount = e.underCellAlpha ?? 0;
+
   ctx.save();
   if (blurAmount > 0.01) {
     ctx.globalAlpha = 1 - blurAmount * 0.58;
     if ("filter" in ctx) ctx.filter = `blur(${(blurAmount * 3.0).toFixed(2)}px)`;
   }
 
-  for (let i = 0; i < count; i++) {
-    const theta = (i / count) * Math.PI * 2;
-    const wobble =
-      Math.sin(theta * 3 + time * 2.1 + e.phase) * 0.04 +
-      Math.cos(theta * 5 - time * 1.4 + e.phase) * 0.02;
-    let lr = r * (1 + wobble);
-
-    if (e.state === "mitosis") {
-      const mp = e.mitosisProgress ?? 0;
-      const rel = theta - (e.mitosisAxis ?? 0);
-      const stretch = Math.cos(rel * 2) * (0.36 * mp);
-      const pinch = -Math.pow(Math.abs(Math.sin(rel)), 2.2) * (0.58 * mp * mp);
-      lr *= 1 + stretch + pinch;
-    }
-
-    pts.push({
-      x: e.x + Math.cos(theta) * lr,
-      y: e.y + Math.sin(theta) * lr,
-    });
+  if (e.shapeType === "cocci" || !e.shapeType) {
+    drawTrailingFlagella(ctx, e.flagella, pal.ciliaStroke);
   }
-
-  drawTrailingFlagella(ctx, e.flagella, pal.ciliaStroke);
 
   if (e.state === "edible") {
     ctx.save();
@@ -438,97 +633,82 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  traceSmoothClosedLoop(ctx, pts);
-  const grad = ctx.createRadialGradient(e.x - r * 0.15, e.y - r * 0.15, r * 0.1, e.x, e.y, r * 1.25);
-  grad.addColorStop(0, pal.coreGlow);
-  grad.addColorStop(1, pal.edgeFill);
-  ctx.fillStyle = grad;
-  ctx.fill();
+  const mitosis = e.state === "mitosis" ? { progress: e.mitosisProgress, axis: e.mitosisAxis } : null;
+  drawEnemyShape(ctx, e.shapeType || "cocci", e.x, e.y, r, e.heading, time, e.phase, pal, mitosis, e.armored, e.hitFlash);
 
-  ctx.strokeStyle = e.hitFlash > 0.1 ? "rgba(255, 255, 255, 0.95)" : pal.membraneStroke;
-  ctx.lineWidth = e.armored ? 2.1 : 1.2;
-  ctx.stroke();
-
-  const innerPts = getInsetPoints(pts, 2.0);
-  traceSmoothClosedLoop(ctx, innerPts);
-  ctx.save();
-  ctx.globalAlpha = 0.5;
-  ctx.strokeStyle = pal.membraneStroke;
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-  ctx.restore();
-
-  if (e.vacuoles) {
-    ctx.save();
-    ctx.strokeStyle = pal.ciliaStroke;
-    ctx.lineWidth = 0.9;
-    for (const v of e.vacuoles) {
-      const angle = v.angle + time * 0.08;
-      const dist = v.dist * r;
-      ctx.beginPath();
-      ctx.arc(
-        e.x + Math.cos(angle) * dist + (v.ox ?? 0),
-        e.y + Math.sin(angle) * dist + (v.oy ?? 0),
-        v.radius,
-        0,
-        Math.PI * 2
-      );
-      ctx.stroke();
+  if (e.shapeType === "cocci" || !e.shapeType) {
+    if (e.vacuoles) {
+      ctx.save();
+      ctx.strokeStyle = pal.ciliaStroke;
+      ctx.lineWidth = 0.9;
+      for (const v of e.vacuoles) {
+        const angle = v.angle + time * 0.08;
+        const dist = v.dist * r;
+        ctx.beginPath();
+        ctx.arc(
+          e.x + Math.cos(angle) * dist + (v.ox ?? 0),
+          e.y + Math.sin(angle) * dist + (v.oy ?? 0),
+          v.radius,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.restore();
-  }
 
-  if (e.granules) {
-    ctx.save();
-    ctx.fillStyle = pal.membraneStroke;
-    for (const g of e.granules) {
-      const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
-      const dist = g.dist * r;
-      ctx.globalAlpha = g.alpha * 0.7;
-      ctx.beginPath();
-      ctx.arc(
-        e.x + Math.cos(angle) * dist + (g.ox ?? 0),
-        e.y + Math.sin(angle) * dist + (g.oy ?? 0),
-        g.radius,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
+    if (e.granules) {
+      ctx.save();
+      ctx.fillStyle = pal.membraneStroke;
+      for (const g of e.granules) {
+        const angle = g.angle + Math.sin(time * g.speed + g.phase) * 0.12;
+        const dist = g.dist * r;
+        ctx.globalAlpha = g.alpha * 0.7;
+        ctx.beginPath();
+        ctx.arc(
+          e.x + Math.cos(angle) * dist + (g.ox ?? 0),
+          e.y + Math.sin(angle) * dist + (g.oy ?? 0),
+          g.radius,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
-  }
 
-  if (e.state === "mitosis") {
-    const mp = e.mitosisProgress ?? 0;
-    const axis = e.mitosisAxis ?? 0;
-    const offset = mp * r * 0.45;
-    const nucR = r * 0.22;
-    for (const sign of [-1, 1]) {
-      const nx = e.x + Math.cos(axis) * offset * sign;
-      const ny = e.y + Math.sin(axis) * offset * sign;
-      const nucGrad = ctx.createRadialGradient(nx, ny, nucR * 0.1, nx, ny, nucR * 1.35);
+    if (e.state === "mitosis") {
+      const mp = e.mitosisProgress ?? 0;
+      const axis = e.mitosisAxis ?? 0;
+      const offset = mp * r * 0.45;
+      const nucR = r * 0.22;
+      for (const sign of [-1, 1]) {
+        const nx = e.x + Math.cos(axis) * offset * sign;
+        const ny = e.y + Math.sin(axis) * offset * sign;
+        const nucGrad = ctx.createRadialGradient(nx, ny, nucR * 0.1, nx, ny, nucR * 1.35);
+        nucGrad.addColorStop(0, pal.nucleusCore);
+        nucGrad.addColorStop(0.55, pal.nucleusGlow);
+        nucGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = nucGrad;
+        ctx.beginPath();
+        ctx.arc(nx, ny, nucR * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      const nucOffX = e.nucleus ? e.nucleus.ox : 0;
+      const nucOffY = e.nucleus ? e.nucleus.oy : 0;
+      const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
+      const nucY = e.y + Math.sin(e.heading) * (r * 0.12) + nucOffY;
+      const nucR = r * 0.26;
+      const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.35);
       nucGrad.addColorStop(0, pal.nucleusCore);
       nucGrad.addColorStop(0.55, pal.nucleusGlow);
       nucGrad.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = nucGrad;
       ctx.beginPath();
-      ctx.arc(nx, ny, nucR * 1.35, 0, Math.PI * 2);
+      ctx.arc(nucX, nucY, nucR * 1.35, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else {
-    const nucOffX = e.nucleus ? e.nucleus.ox : 0;
-    const nucOffY = e.nucleus ? e.nucleus.oy : 0;
-    const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
-    const nucY = e.y + Math.sin(e.heading) * (r * 0.12) + nucOffY;
-    const nucR = r * 0.26;
-    const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.35);
-    nucGrad.addColorStop(0, pal.nucleusCore);
-    nucGrad.addColorStop(0.55, pal.nucleusGlow);
-    nucGrad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = nucGrad;
-    ctx.beginPath();
-    ctx.arc(nucX, nucY, nucR * 1.35, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   ctx.restore();
@@ -722,19 +902,9 @@ function drawPlayerCell(ctx, state, config) {
 
     if (e.kind === "enemy") {
       const pal = theme.enemyPalettes[(e.paletteIndex ?? 0) % theme.enemyPalettes.length];
-      ctx.save();
-      ctx.fillStyle = pal.coreGlow;
-      ctx.strokeStyle = pal.membraneStroke;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.arc(ex, ey, Math.max(2, e.radius * 0.85), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = pal.nucleusCore;
-      ctx.beginPath();
-      ctx.arc(ex, ey, Math.max(1, e.radius * 0.28), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      drawEnemyShape(ctx, e.shapeType || "cocci", ex, ey, Math.max(2, e.radius * 0.9), e.angle, time, e.phase, pal, null, false, 0);
+    } else if (e.kind === "dna_chunk") {
+      drawDnaHelixIcon(ctx, ex, ey, 0.9, e.phase + time * 2, 0.95);
     } else {
       drawSingleFood(ctx, ex, ey, e.radius, e.phase, 3.2, time, theme, state.camera.zoom, 0);
     }
@@ -790,6 +960,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
+  // Seamless glowing membrane chemo-sense painted directly along pts vertices
   if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
     let nearest = null;
     let bestD = Infinity;
@@ -826,7 +997,6 @@ function drawPlayerCell(ctx, state, config) {
           const diff = Math.abs(wrapAngle(midAng - dirAngle));
           if (diff >= span) continue;
 
-          // Smooth cosine falloff so the glow fades seamlessly into the rest of the membrane
           const weight = Math.pow(Math.cos((diff / span) * (Math.PI * 0.5)), 1.6);
           const alpha = glowStrength * weight * 0.88;
           if (alpha < 0.02) continue;
@@ -842,7 +1012,6 @@ function drawPlayerCell(ctx, state, config) {
       }
     }
   }
-
 
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
@@ -880,18 +1049,9 @@ function drawPlayerCell(ctx, state, config) {
 
     if (d.kind === "enemy") {
       const pal = theme.enemyPalettes[d.paletteIndex % theme.enemyPalettes.length];
-      ctx.fillStyle = pal.coreGlow;
-      ctx.strokeStyle = pal.membraneStroke;
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.arc(dx, dy, Math.max(1.6, d.radius * 0.82), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = pal.nucleusCore;
-      ctx.beginPath();
-      ctx.arc(dx, dy, Math.max(0.9, d.radius * 0.28), 0, Math.PI * 2);
-      ctx.fill();
+      drawEnemyShape(ctx, d.shapeType || "cocci", dx, dy, Math.max(1.8, d.radius * 0.86), d.driftSeed + time * 0.6, time, d.phase, pal, null, false, 0);
+    } else if (d.kind === "dna_chunk") {
+      drawDnaHelixIcon(ctx, dx, dy, Math.max(0.4, 0.88 * (1 - d.progress * 0.5)), d.driftSeed + time * 1.4, alpha);
     } else {
       ctx.fillStyle = theme.digestHues[idx % theme.digestHues.length];
       ctx.beginPath();
@@ -967,12 +1127,16 @@ function drawHUD(ctx, viewW, viewH, state) {
   ctx.fillStyle = "rgba(125, 230, 240, 0.85)";
   ctx.fillRect(barX, barY, barW * player.growthProgress, barH);
 
-  // DNA / RNA sequence counter (hidden in Zen mode where goal === 0)
+  // DNA / RNA base-pair (bp) counter
   if (dna && dna.goal > 0) {
     const dy = barY + 22;
     const ratio = Math.min(1, dna.collected / dna.goal);
     ctx.fillStyle = "rgba(175, 250, 230, 0.88)";
-    ctx.fillText(`${dna.type}: ${dna.collected}/${dna.goal}`, barX, dy);
+    ctx.fillText(
+      `${dna.type}: ${dna.collected.toLocaleString()} / ${dna.goal.toLocaleString()} bp`,
+      barX,
+      dy
+    );
     ctx.fillStyle = "rgba(255,255,255,0.14)";
     ctx.fillRect(barX, dy + 4, barW, barH);
     ctx.fillStyle = boss ? "rgba(255, 110, 145, 0.92)" : "rgba(110, 245, 205, 0.9)";
