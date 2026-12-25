@@ -42,7 +42,6 @@ export function createAudioEngine() {
   // Pentatonic scale for glassy water-drop/glockenspiel plops (D minor / F major)
   const plopNotes = [587.33, 659.25, 698.46, 880.00, 1046.50, 1174.66];
 
-  // Generate a soft, stereo-ish decaying algorithmic reverb impulse response
   function createReverbImpulse(audioCtx, duration = 2.4, decay = 2.8) {
     const rate = audioCtx.sampleRate;
     const length = Math.floor(rate * duration);
@@ -52,7 +51,6 @@ export function createAudioEngine() {
       const data = impulse.getChannelData(ch);
       let lastOut = 0;
       for (let i = 0; i < length; i++) {
-        // Gentle pink-ish noise smoothed by a simple low-pass filter
         const white = Math.random() * 2 - 1;
         lastOut = (lastOut + 0.04 * white) / 1.04;
         const env = Math.pow(1 - i / length, decay);
@@ -154,7 +152,6 @@ export function createAudioEngine() {
     return muted;
   }
 
-  // Swelling ambient pad chord with quiet breathing space between chords
   function schedulePadChord(startTime) {
     const chord = chords[chordIndex % chords.length];
     chordIndex += 1;
@@ -190,15 +187,20 @@ export function createAudioEngine() {
       osc.stop(startTime + total + 0.1);
     }
 
-    // Leave natural quiet space before the next chord blooms
     nextChordTime = startTime + total + 2.0 + Math.random() * 1.5;
   }
 
-  // Glassy water-drop / glockenspiel chime with subtle metallic overtone
-  function playPlop() {
+  // Glassy water-drop / glockenspiel chime (scaled slightly by prey size/type)
+  function playPlop(evt) {
     if (!initialized || muted || !ctx) return;
     const now = ctx.currentTime;
-    const baseFreq = plopNotes[Math.floor(Math.random() * plopNotes.length)];
+    const rawNote = plopNotes[Math.floor(Math.random() * plopNotes.length)];
+    const isEnemy = typeof evt === "object" && evt ? Boolean(evt.isEnemy) : false;
+    const sizeRatio = typeof evt === "object" && evt && evt.sizeRatio ? evt.sizeRatio : 1;
+
+    // Larger prey / enemies ring slightly deeper and warmer
+    const sizeShift = Math.max(0.68, Math.min(1.18, 1.12 - (sizeRatio - 1) * 0.14));
+    const baseFreq = rawNote * sizeShift * (isEnemy ? 0.88 : 1.0);
 
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
@@ -208,17 +210,16 @@ export function createAudioEngine() {
     osc1.frequency.setValueAtTime(baseFreq * 0.96, now);
     osc1.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.035);
 
-    // Subtle inharmonic bell/glass overtone (~2.76x fundamental)
     osc2.type = "sine";
     osc2.frequency.value = baseFreq * 2.756;
 
     const overGain = ctx.createGain();
-    overGain.gain.setValueAtTime(0.22, now);
+    overGain.gain.setValueAtTime(isEnemy ? 0.28 : 0.22, now);
     overGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
+    gain.gain.linearRampToValueAtTime(isEnemy ? 0.22 : 0.18, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (isEnemy ? 0.72 : 0.58));
 
     osc1.connect(gain);
     osc2.connect(overGain);
@@ -228,8 +229,8 @@ export function createAudioEngine() {
 
     osc1.start(now);
     osc2.start(now);
-    osc1.stop(now + 0.62);
-    osc2.stop(now + 0.62);
+    osc1.stop(now + 0.76);
+    osc2.stop(now + 0.76);
   }
 
   // Jarring microscopic glitch tear when chipped by a larger enemy
@@ -237,7 +238,6 @@ export function createAudioEngine() {
     if (!initialized || muted || !ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Rapid pitch-stuttered FM grain
     const osc = ctx.createOscillator();
     const mod = ctx.createOscillator();
     const modGain = ctx.createGain();
@@ -266,7 +266,6 @@ export function createAudioEngine() {
     osc.stop(now + 0.16);
     mod.stop(now + 0.16);
 
-    // 2. Short band-passed white-noise tear
     const bufLen = Math.floor(ctx.sampleRate * 0.11);
     const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -333,7 +332,7 @@ export function createAudioEngine() {
       osc.frequency.value = freq;
 
       over.type = "sine";
-      over.frequency.value = freq * 2.003; // Gentle airy shimmer octave
+      over.frequency.value = freq * 2.003;
       overGain.gain.setValueAtTime(0.14, start);
       overGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
 
@@ -358,7 +357,7 @@ export function createAudioEngine() {
   function playMutationPick() {
     if (!initialized || muted || !ctx) return;
     const now = ctx.currentTime;
-    const chord = [587.33, 880.00, 1479.98]; // D5 + A5 + F#6 (bright resolve)
+    const chord = [587.33, 880.00, 1479.98]; // D5 + A5 + F#6
 
     chord.forEach((freq, i) => {
       const start = now + i * 0.025;
@@ -381,17 +380,14 @@ export function createAudioEngine() {
     });
   }
 
-  // Call once per animation frame with the latest simulation state
   function update(state) {
     if (!initialized || !ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Schedule evolving atmospheric pad chords
     if (now >= nextChordTime) {
       schedulePadChord(now);
     }
 
-    // 2. Smoothly fade in the minor-key phased chase layer if any enemy is chasing
     const isChased =
       state && Array.isArray(state.enemies)
         ? state.enemies.some((e) => e.state === "chase")
@@ -407,15 +403,16 @@ export function createAudioEngine() {
       );
     }
 
-    // 3. Drain queued sound events from simulation.js
+    // Drain queued sound events (supports both { type: "..." } objects and plain strings)
     if (state && Array.isArray(state.soundEvents) && state.soundEvents.length > 0) {
       while (state.soundEvents.length > 0) {
         const evt = state.soundEvents.shift();
-        if (evt === "plop") playPlop();
-        else if (evt === "chip") playGlitchHit();
-        else if (evt === "boost") playBoost();
-        else if (evt === "mutation_open") playMutationOpen();
-        else if (evt === "mutation_pick") playMutationPick();
+        const type = typeof evt === "string" ? evt : evt && evt.type;
+        if (type === "plop") playPlop(evt);
+        else if (type === "chip") playGlitchHit();
+        else if (type === "boost") playBoost();
+        else if (type === "mutation_open") playMutationOpen();
+        else if (type === "mutation_pick") playMutationPick();
       }
     }
   }
