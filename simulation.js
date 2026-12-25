@@ -1110,7 +1110,7 @@ export function updateSimulation(state, input, config, dt) {
 
       if ((p.radius >= e.radius && !needsFlank) || isFlanking) {
         if (e.chipCooldown <= 0) {
-          const flankBonus = isFlanking ? 1.35 : 1.0;
+          const flankBonus = isFlanking ? (1.2 + (u.spiked_ectoplasm || 0) * 0.25) : 1.0;
           const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14) * chipBonus * flankBonus;
           e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
           e.chipCooldown = eCfg.chipCooldown;
