@@ -1,14 +1,16 @@
 /**
  * simulation.js
  * WHAT: Pure physics, microscope step-zoom, volume-based growth, relative
- *       enemy scaling, disease-specific enemy shape pools, mitosis splitting
- *       of the largest enemy, late-game size capping with flank ("from behind")
- *       combat & rear blind-spot delay, cytokine spike offense/defense scaling,
- *       proportional edible threshold (80% of membrane-to-nucleus gap),
- *       enemy-to-enemy elastic bouncing, independent per-organelle spring
- *       inertia, organic spring-driven engulfment, Brownian enzyme swarms,
- *       Growth Accelerator molecules, 18-mutation engine, base-pair DNA/RNA
- *       extraction, exploding phagocytosable DNA chunks, and Final Boss phase.
+ *       enemy scaling, disease-specific fixed species, mitosis splitting,
+ *       late-game size capping with flank combat & rear blind-spot delay,
+ *       cytokine spike offense/defense scaling, edible threshold (80% of
+ *       membrane-to-nucleus gap), enemy-to-enemy elastic bouncing, elastic
+ *       soft-body membrane wobble & independent per-organelle inertia for
+ *       BOTH player and enemy cells, organic follow-the-leader worm spines,
+ *       deliberate front-90° phagocytosis cone (with stationary under-cell
+ *       exception), Brownian enzyme swarms, Growth Accelerator molecules,
+ *       18-mutation engine, base-pair DNA/RNA extraction, exploding
+ *       phagocytosable DNA chunks, and Final Boss phase.
  * HOW:  Updates player, enemies, food, molecules, loose DNA strands, boss,
  *       camera, and magnification tier with zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering
@@ -21,7 +23,8 @@ const ENEMY_SHAPES = {
   parasite: ["giardia", "chilomastix", "microfilaria", "nematode"],
 };
 
-function pickEnemyShape(family = "bacteria") {
+function pickEnemyShape(family = "bacteria", fixedShape = null) {
+  if (fixedShape) return fixedShape;
   const pool = ENEMY_SHAPES[family] || ENEMY_SHAPES.bacteria;
   return pool[Math.floor(Math.random() * pool.length)];
 }
@@ -54,6 +57,20 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
     beatAmpMult: ampVars[v],
     nodes,
   };
+}
+
+function createBodySpine(x, y, heading, radius, segments = 10) {
+  const nodes = [];
+  const segLen = Math.max(4, radius * 0.28);
+  const bx = -Math.cos(heading);
+  const by = -Math.sin(heading);
+  for (let i = 0; i < segments; i++) {
+    nodes.push({
+      x: x + bx * i * segLen,
+      y: y + by * i * segLen,
+    });
+  }
+  return nodes;
 }
 
 function stepOrganelleInertia(item, ax, ay, dt, maxDist) {
@@ -167,7 +184,8 @@ function createEnemyCell(
   playerY = 0,
   playerRadius = 40,
   minDist = 280,
-  enemyFamily = "bacteria"
+  enemyFamily = "bacteria",
+  fixedShape = null
 ) {
   let x = 0;
   let y = 0;
@@ -198,6 +216,7 @@ function createEnemyCell(
   const angle = Math.random() * Math.PI * 2;
   const initVx = Math.cos(angle) * eCfg.patrolSpeed * 0.6;
   const initVy = Math.sin(angle) * eCfg.patrolSpeed * 0.6;
+  const shapeType = pickEnemyShape(enemyFamily, fixedShape);
 
   const granules = [];
   const gCount = 8 + Math.floor(Math.random() * 5);
@@ -245,10 +264,11 @@ function createEnemyCell(
     prevVx: initVx,
     prevVy: initVy,
     heading: angle,
+    speedRatio: 0,
     radius,
     targetRadius: radius,
     originalRadius: radius,
-    shapeType: pickEnemyShape(enemyFamily),
+    shapeType,
     armored: radius >= maxCap * 0.9,
     noticeTimer: 0.65,
     paletteIndex: Math.floor(Math.random() * paletteCount),
@@ -260,7 +280,15 @@ function createEnemyCell(
     chipCooldown: 0,
     hitFlash: 0,
     phase: Math.random() * Math.PI * 2,
+    rotY: Math.random() * Math.PI * 2,
+    rotX: Math.random() * Math.PI * 2,
     underCellAlpha: 0,
+    membraneOffsets: new Array(24).fill(0),
+    membraneVel: new Array(24).fill(0),
+    spine:
+      shapeType === "microfilaria" || shapeType === "nematode"
+        ? createBodySpine(x, y, angle, radius, 10)
+        : null,
     nucleus: {
       mass: 1.85,
       stiffness: 16,
@@ -283,31 +311,38 @@ function splitEnemyByMitosis(parent, enemies, maxCap = 138) {
   const py = Math.sin(axis);
   const sep = halfVolRadius * 0.65;
 
-  const makeDaughter = (sign) => ({
-    ...parent,
-    x: parent.x + px * sep * sign,
-    y: parent.y + py * sep * sign,
-    vx: parent.vx * 0.5 + px * sign * 55,
-    vy: parent.vy * 0.5 + py * sign * 55,
-    prevVx: parent.vx * 0.5,
-    prevVy: parent.vy * 0.5,
-    radius: halfVolRadius,
-    targetRadius: halfVolRadius,
-    originalRadius: halfVolRadius,
-    shapeType: parent.shapeType,
-    armored: halfVolRadius >= maxCap * 0.9,
-    noticeTimer: 0.65,
-    state: "patrol",
-    mitosisProgress: 0,
-    mitosisAxis: 0,
-    chipCooldown: 0.4,
-    hitFlash: 0,
-    phase: Math.random() * Math.PI * 2,
-    granules: parent.granules.map((g) => ({ ...g, ox: 0, oy: 0, vx: 0, vy: 0 })),
-    vacuoles: parent.vacuoles.map((v) => ({ ...v, ox: 0, oy: 0, vx: 0, vy: 0 })),
-    nucleus: { ...parent.nucleus, ox: 0, oy: 0, vx: 0, vy: 0 },
-    flagella: [createFlagellum(-0.22, 0, 10), createFlagellum(0.22, 1, 10)],
-  });
+  const makeDaughter = (sign) => {
+    const dx = parent.x + px * sep * sign;
+    const dy = parent.y + py * sep * sign;
+    return {
+      ...parent,
+      x: dx,
+      y: dy,
+      vx: parent.vx * 0.5 + px * sign * 55,
+      vy: parent.vy * 0.5 + py * sign * 55,
+      prevVx: parent.vx * 0.5,
+      prevVy: parent.vy * 0.5,
+      radius: halfVolRadius,
+      targetRadius: halfVolRadius,
+      originalRadius: halfVolRadius,
+      shapeType: parent.shapeType,
+      armored: halfVolRadius >= maxCap * 0.9,
+      noticeTimer: 0.65,
+      state: "patrol",
+      mitosisProgress: 0,
+      mitosisAxis: 0,
+      chipCooldown: 0.4,
+      hitFlash: 0,
+      phase: Math.random() * Math.PI * 2,
+      membraneOffsets: new Array(24).fill(0),
+      membraneVel: new Array(24).fill(0),
+      spine: parent.spine ? createBodySpine(dx, dy, parent.heading, halfVolRadius, 10) : null,
+      granules: parent.granules.map((g) => ({ ...g, ox: 0, oy: 0, vx: 0, vy: 0 })),
+      vacuoles: parent.vacuoles.map((v) => ({ ...v, ox: 0, oy: 0, vx: 0, vy: 0 })),
+      nucleus: { ...parent.nucleus, ox: 0, oy: 0, vx: 0, vy: 0 },
+      flagella: [createFlagellum(-0.22, 0, 10), createFlagellum(0.22, 1, 10)],
+    };
+  };
 
   enemies.push(makeDaughter(1), makeDaughter(-1));
 }
@@ -360,6 +395,27 @@ function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+// Deliberate phagocytosis cone: tapers from full grabRange straight ahead down to 0 at 90°
+// Stationary exception: blurred items underneath the cell can still be eaten from any angle
+function canEngulfTarget(player, targetX, targetY, baseGrabRange, targetRadius, underCellAlpha = 0) {
+  const dx = targetX - player.x;
+  const dy = targetY - player.y;
+  const dist = Math.hypot(dx, dy);
+
+  const isStationary = player.speedRatio <= 0.12;
+  if (isStationary && underCellAlpha > 0.15 && dist <= player.radius + targetRadius) {
+    return true;
+  }
+
+  const targetAngle = Math.atan2(dy, dx);
+  const angleDiff = Math.abs(wrapAngle(targetAngle - player.heading));
+  if (angleDiff >= Math.PI * 0.5) return false; // 90° or further behind the front node
+
+  const frontFactor = Math.cos(angleDiff); // 1.0 straight ahead -> 0.0 at 90°
+  const effectiveReach = player.radius + baseGrabRange * frontFactor + targetRadius * 0.4;
+  return dist <= effectiveReach;
 }
 
 function rollMutationChoices(upgrades, config) {
@@ -418,6 +474,7 @@ export function createInitialState(config) {
   } = config;
   const preset = config.activePreset || {};
   const enemyFamily = preset.enemyFamily || preset.id || "bacteria";
+  const fixedShape = preset.fixedShape || null;
 
   const granules = [];
   for (let i = 0; i < 28; i++) {
@@ -497,7 +554,7 @@ export function createInitialState(config) {
   const enemies = [];
   for (let i = 0; i < eCfg.count; i++) {
     enemies.push(
-      createEnemyCell(world, eCfg, paletteCount, 0, 0, player.baseRadius, 280, enemyFamily)
+      createEnemyCell(world, eCfg, paletteCount, 0, 0, player.baseRadius, 280, enemyFamily, fixedShape)
     );
   }
 
@@ -531,8 +588,9 @@ export function createInitialState(config) {
 
   return {
     time: 0,
-    mode: "dish", // "dish" -> "boss" -> "dna_breaker" -> "cured"
+    mode: "dish",
     enemyFamily,
+    fixedShape,
     dna: {
       type: preset.dnaType || "DNA",
       collected: 0,
@@ -752,7 +810,7 @@ export function updateSimulation(state, input, config, dt) {
     Math.max(0, (p.radius - scope.tierBaseRadius) / (zoomOutRadius - scope.tierBaseRadius))
   );
 
-  // Exploded DNA/RNA fragments reabsorbed via the same phagocytosis mechanism
+  // Exploded DNA/RNA fragments reabsorbed via front-facing phagocytosis
   for (let i = state.dnaDrops.length - 1; i >= 0; i--) {
     const d = state.dnaDrops[i];
     d.life -= dt;
@@ -780,7 +838,11 @@ export function updateSimulation(state, input, config, dt) {
     const dist = Math.hypot(d.x - p.x, d.y - p.y);
     if (d.life <= 0) {
       state.dnaDrops.splice(i, 1);
-    } else if (d.grabDelay <= 0 && activeCount < p.maxStomachs && dist <= p.radius + grabRange) {
+    } else if (
+      d.grabDelay <= 0 &&
+      activeCount < p.maxStomachs &&
+      canEngulfTarget(p, d.x, d.y, grabRange, 10, dist < p.radius ? 1 : 0)
+    ) {
       const rx = d.x - p.x;
       const ry = d.y - p.y;
       p.engulfing.push({
@@ -919,7 +981,6 @@ export function updateSimulation(state, input, config, dt) {
         p.vy += ny * pCfg.knockbackSpeed * 1.15;
         state.soundEvents.push({ type: "boost" });
 
-        // Explode a DNA/RNA chunk far outward from the player cell
         if (state.dna.collected > 250) {
           const bpLost = Math.min(350, state.dna.collected);
           state.dna.collected -= bpLost;
@@ -1018,6 +1079,8 @@ export function updateSimulation(state, input, config, dt) {
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 3.5);
 
     e.radius += (e.targetRadius - e.radius) * Math.min(1, dt * 6.5);
+    e.rotY = (e.rotY ?? 0) + dt * 0.85;
+    e.rotX = (e.rotX ?? 0) + dt * 0.42;
 
     const dx = p.x - e.x;
     const dy = p.y - e.y;
@@ -1044,7 +1107,7 @@ export function updateSimulation(state, input, config, dt) {
     } else if (e.radius > p.radius * 1.06) {
       if (e.state !== "chase" && dist < detectRange) {
         if (isBehind && e.noticeTimer > 0) {
-          e.noticeTimer -= dt; // Rear blind-spot delay gives a flank window
+          e.noticeTimer -= dt;
           e.state = "patrol";
         } else {
           e.state = "chase";
@@ -1092,6 +1155,8 @@ export function updateSimulation(state, input, config, dt) {
       e.vx = (e.vx / eSpeed) * targetSpeed;
       e.vy = (e.vy / eSpeed) * targetSpeed;
     }
+    e.speedRatio = Math.min(1, eSpeed / eCfg.chaseSpeed);
+
     if (eSpeed > 6) {
       const targetH = Math.atan2(e.vy, e.vx);
       e.heading += wrapAngle(targetH - e.heading) * Math.min(1, dt * 6);
@@ -1099,6 +1164,42 @@ export function updateSimulation(state, input, config, dt) {
 
     e.x += e.vx * dt;
     e.y += e.vy * dt;
+
+    // Elastic soft-body membrane spring wobble for enemies
+    if (e.membraneOffsets && e.membraneVel) {
+      const mCount = e.membraneOffsets.length;
+      for (let m = 0; m < mCount; m++) {
+        const theta = (m / mCount) * Math.PI * 2;
+        const wave =
+          Math.sin(theta * 3 + state.time * 2.2 + e.phase) * 0.042 +
+          Math.cos(theta * 5 - state.time * 1.5 + e.phase) * 0.022;
+        const force = (wave - e.membraneOffsets[m]) * 85;
+        e.membraneVel[m] += force * dt;
+        e.membraneVel[m] *= Math.max(0, 1 - 6.0 * dt);
+        e.membraneOffsets[m] += e.membraneVel[m] * dt;
+      }
+    }
+
+    // Organic follow-the-leader kinematic spine for wormlike organisms
+    if (e.spine && e.spine.length > 1) {
+      e.spine[0].x = e.x;
+      e.spine[0].y = e.y;
+      const segLen = Math.max(4, e.radius * 0.28);
+      for (let s = 1; s < e.spine.length; s++) {
+        const prev = e.spine[s - 1];
+        const curr = e.spine[s];
+        const sdx = curr.x - prev.x;
+        const sdy = curr.y - prev.y;
+        const sdist = Math.hypot(sdx, sdy) || 0.0001;
+        const baseAng = Math.atan2(sdy, sdx);
+        const undulate =
+          Math.sin(state.time * (5 + e.speedRatio * 9) - s * 0.72 + e.phase) *
+          (0.14 + e.speedRatio * 0.22);
+        const nxAng = baseAng + undulate * dt * 10;
+        curr.x = prev.x + Math.cos(nxAng) * segLen;
+        curr.y = prev.y + Math.sin(nxAng) * segLen;
+      }
+    }
 
     const eax = (e.vx - e.prevVx) / safeDt;
     const eay = (e.vy - e.prevVy) / safeDt;
@@ -1126,7 +1227,6 @@ export function updateSimulation(state, input, config, dt) {
     const ePerpX = -eBackY;
     const ePerpY = eBackX;
     const eSegLen = Math.max(2.5, e.radius * 0.11);
-    const eSpeedRatio = Math.min(1, eSpeed / eCfg.chaseSpeed);
 
     for (let f = 0; f < e.flagella.length; f++) {
       const flag = e.flagella[f];
@@ -1140,7 +1240,7 @@ export function updateSimulation(state, input, config, dt) {
         const prev = nodes[n - 1];
         const curr = nodes[n];
         const t = n / (nodes.length - 1);
-        const wave = Math.sin(t * 4.5 - state.time * (5 + eSpeedRatio * 10) + phaseShift) * (0.7 + eSpeedRatio * 1.6) * t;
+        const wave = Math.sin(t * 4.5 - state.time * (5 + e.speedRatio * 10) + phaseShift) * (0.7 + e.speedRatio * 1.6) * t;
         curr.x += (ePerpX * wave + eBackX * 0.6) * dt * 22;
         curr.y += (ePerpY * wave + eBackY * 0.6) * dt * 22;
 
@@ -1154,32 +1254,34 @@ export function updateSimulation(state, input, config, dt) {
     }
 
     const activeCount = p.digesting.length + p.engulfing.length;
-    if (e.state === "edible" && activeCount < p.maxStomachs) {
-      if (dist <= p.radius + grabRange + e.radius * 0.45) {
-        const rx = e.x - p.x;
-        const ry = e.y - p.y;
-        const angle = Math.atan2(ry, rx);
-        p.engulfing.push({
-          kind: "enemy",
-          shapeType: e.shapeType,
-          originalRadius: e.originalRadius ?? e.radius,
-          paletteIndex: e.paletteIndex,
-          rx,
-          ry,
-          rvx: e.vx - p.vx,
-          rvy: e.vy - p.vy,
-          angle,
-          dist: dist / Math.max(p.radius, 1),
-          radius: Math.min(e.radius * 0.85, p.radius * 0.29),
-          progress: 0,
-          swirlDir: Math.random() > 0.5 ? 1 : -1,
-          phase: e.phase,
-          volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95) * volMult,
-          mass: 1.4 + Math.random() * 0.5,
-        });
-        state.enemies.splice(i, 1);
-        continue;
-      }
+    if (
+      e.state === "edible" &&
+      activeCount < p.maxStomachs &&
+      canEngulfTarget(p, e.x, e.y, grabRange, e.radius, e.underCellAlpha)
+    ) {
+      const rx = e.x - p.x;
+      const ry = e.y - p.y;
+      const angle = Math.atan2(ry, rx);
+      p.engulfing.push({
+        kind: "enemy",
+        shapeType: e.shapeType,
+        originalRadius: e.originalRadius ?? e.radius,
+        paletteIndex: e.paletteIndex,
+        rx,
+        ry,
+        rvx: e.vx - p.vx,
+        rvy: e.vy - p.vy,
+        angle,
+        dist: dist / Math.max(p.radius, 1),
+        radius: Math.min(e.radius * 0.85, p.radius * 0.29),
+        progress: 0,
+        swirlDir: Math.random() > 0.5 ? 1 : -1,
+        phase: e.phase,
+        volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95) * volMult,
+        mass: 1.4 + Math.random() * 0.5,
+      });
+      state.enemies.splice(i, 1);
+      continue;
     }
 
     if (e.state !== "edible" && dist < p.radius + e.radius) {
@@ -1195,7 +1297,7 @@ export function updateSimulation(state, input, config, dt) {
           e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
           e.chipCooldown = eCfg.chipCooldown;
           e.hitFlash = 1.0;
-          e.noticeTimer = 0; // Alert enemy immediately once struck
+          e.noticeTimer = 0;
           e.vx -= nx * eCfg.knockbackSpeed * knockbackMult;
           e.vy -= ny * eCfg.knockbackSpeed * knockbackMult;
           p.vx += nx * 85;
@@ -1276,12 +1378,12 @@ export function updateSimulation(state, input, config, dt) {
       largest.mitosisAxis = largest.heading + Math.PI * 0.5;
     } else if (state.enemies.length === 0) {
       state.enemies.push(
-        createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380, state.enemyFamily)
+        createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380, state.enemyFamily, state.fixedShape)
       );
     }
   }
 
-  const grabLimit = p.radius + grabRange;
+  // Deliberate front-facing eating cone for food microbes too
   const pullLevel = u.biolum_core || 0;
   for (let i = state.foods.length - 1; i >= 0; i--) {
     const f = state.foods[i];
@@ -1318,7 +1420,10 @@ export function updateSimulation(state, input, config, dt) {
     f.underCellAlpha = Math.max(0, Math.min(1, rawUnder));
 
     const activeCount = p.digesting.length + p.engulfing.length;
-    if (activeCount < p.maxStomachs && dist <= grabLimit + f.radius * 0.4) {
+    if (
+      activeCount < p.maxStomachs &&
+      canEngulfTarget(p, f.x, f.y, grabRange, f.radius, f.underCellAlpha)
+    ) {
       const angle = Math.atan2(dy, dx);
       p.engulfing.push({
         kind: "food",
