@@ -2,18 +2,19 @@
  * config.js
  * WHAT: Single source of truth for all game settings, microscope magnification
  *       tiers, volume-based growth, relative enemy scaling, chipping combat,
- *       immune boost, phagocytosis, and visual themes.
+ *       immune boost, Growth Accelerator molecules, the 18-mutation roster,
+ *       and visual themes.
  * HOW:  Exported as a plain JavaScript object (`CONFIG`).
- * WHY:  Keeping numbers and colors in one place lets us define new disease
- *       levels (e.g., Virus at x800 vs. Parasite at x200) with zero code edits.
+ * WHY:  Keeping numbers, colors, and mutations in one place lets us balance
+ *       gameplay or add disease-themed levels without editing game logic.
  */
 
 export const CONFIG = {
   // World dimensions (large circular Petri dish)
   world: {
     radius: 1800,
-    wallSoftness: 120,
-    wallStiffness: 6.5,
+    wallSoftness: 28,          // Thin cushion so the cell can swim right up to the glass rim
+    wallStiffness: 12.0,       // Firmer, crisp rim rebound when pressed against the edge
   },
 
   // Microscope magnification ladder & discrete step-zoom settings
@@ -50,7 +51,7 @@ export const CONFIG = {
     immuneBoostMultiplier: 1.55,
     hitCooldown: 1.25,
     knockbackSpeed: 260,
-    damageRadiusLoss: 0.11,    // Proportional fraction of current radius lost per bite
+    damageRadiusLoss: 0.11,
   },
 
   // Phagocytosis, pseudopod reach, stomach limit & volume-based digestion tuning
@@ -63,17 +64,179 @@ export const CONFIG = {
     engulfDuration: 0.72,
     digestDuration: 4.2,
     baseStomachs: 1,
-    volumeGainScale: 0.95,     // Multiplier converting prey volume (r³) into player volume
+    volumeGainScale: 0.95,
   },
+
+  // Growth Accelerator molecules that trigger the 3-card mutation picker
+  accelerator: {
+    maxActive: 2,              // Up to 2 drifting molecules in the dish at once
+    respawnDelay: 11.0,        // Seconds between new spawns when below maxActive
+    radius: 13,
+    driftSpeed: 24,
+    grabPadding: 14,
+  },
+
+  // 18 stackable mutations across Visual, Digestion, and Defense categories
+  mutations: [
+    // --- Structural & Visual ---
+    {
+      id: "extra_flagella",
+      name: "Extra Flagella",
+      category: "Visual",
+      icon: "〰️",
+      desc: "+1 trailing flagellum, higher swim speed & thrust.",
+      maxStacks: 4,
+    },
+    {
+      id: "dense_cilia",
+      name: "Dense Cilia Fringe",
+      category: "Visual",
+      icon: "✳️",
+      desc: "Denser rippling outer cilia for snappier turns & acceleration.",
+      maxStacks: 4,
+    },
+    {
+      id: "double_wall",
+      name: "Reinforced Wall",
+      category: "Visual",
+      icon: "🛡️",
+      desc: "Thicker luminous double membrane; reduces damage from bigger cells.",
+      maxStacks: 4,
+    },
+    {
+      id: "spiked_ectoplasm",
+      name: "Spiked Ectoplasm",
+      category: "Visual",
+      icon: "✴️",
+      desc: "Translucent membrane micro-spikes deal extra chipping damage.",
+      maxStacks: 4,
+    },
+    {
+      id: "mito_bloom",
+      name: "Mitochondrial Bloom",
+      category: "Visual",
+      icon: "🫘",
+      desc: "Extra glowing mitochondria inside; steady boost to top speed.",
+      maxStacks: 4,
+    },
+    {
+      id: "er_ribbons",
+      name: "ER Ribbon Network",
+      category: "Visual",
+      icon: "🧬",
+      desc: "Folded cytoskeletal ribbons around the nucleus; faster digestion.",
+      maxStacks: 4,
+    },
+    {
+      id: "biolum_core",
+      name: "Bioluminescent Core",
+      category: "Visual",
+      icon: "✨",
+      desc: "Brighter nucleus halo that gently pulls nearby food closer.",
+      maxStacks: 3,
+    },
+    {
+      id: "chromatic_shift",
+      name: "Chromatic Shift",
+      category: "Visual",
+      icon: "🫧",
+      desc: "Iridescent cyan-violet sheen that makes smaller cells flee sooner.",
+      maxStacks: 3,
+    },
+
+    // --- Digestion & Phagocytosis ---
+    {
+      id: "pseudopod_reach",
+      name: "Pseudopod Reach",
+      category: "Digestion",
+      icon: "🤲",
+      desc: "Wider grab ring so your U-shaped cup snares prey from further away.",
+      maxStacks: 4,
+    },
+    {
+      id: "rapid_engulf",
+      name: "Rapid Engulfment",
+      category: "Digestion",
+      icon: "🌀",
+      desc: "Membrane wraps, seals, and pulls prey inside faster.",
+      maxStacks: 4,
+    },
+    {
+      id: "hyper_enzymes",
+      name: "Hyperactive Enzymes",
+      category: "Digestion",
+      icon: "⚗️",
+      desc: "Extra wandering enzyme motes that dissolve prey much faster.",
+      maxStacks: 4,
+    },
+    {
+      id: "extra_vacuole",
+      name: "Extra Stomach Slot",
+      category: "Digestion",
+      icon: "⭕",
+      desc: "+1 bonus vacuole slot immediately.",
+      maxStacks: 3,
+    },
+    {
+      id: "metabolic_eff",
+      name: "Metabolic Efficiency",
+      category: "Digestion",
+      icon: "📈",
+      desc: "Gain more biomass volume from every bite of food or enemy.",
+      maxStacks: 4,
+    },
+    {
+      id: "acidic_breakdown",
+      name: "Acidic Breakdown",
+      category: "Digestion",
+      icon: "🧪",
+      desc: "Enemies become edible at a larger relative size.",
+      maxStacks: 3,
+    },
+
+    // --- Defense & Survival ---
+    {
+      id: "immune_plus",
+      name: "Adrenaline Cytokine",
+      category: "Defense",
+      icon: "⚡",
+      desc: "Longer, faster cyan immune retreat boost when chipped.",
+      maxStacks: 4,
+    },
+    {
+      id: "elastic_rebound",
+      name: "Elastic Rebound",
+      category: "Defense",
+      icon: "🫧",
+      desc: "Stronger knockback against smaller enemies & softer hits taken.",
+      maxStacks: 3,
+    },
+    {
+      id: "adaptive_recovery",
+      name: "Adaptive Recovery",
+      category: "Defense",
+      icon: "💚",
+      desc: "Slowly regrow lost radius while actively digesting prey.",
+      maxStacks: 3,
+    },
+    {
+      id: "chemo_sense",
+      name: "Chemo-Sense Pulse",
+      category: "Defense",
+      icon: "🧭",
+      desc: "Faint compass tick on your ring points to the nearest molecule.",
+      maxStacks: 2,
+    },
+  ],
 
   // Other cell microbes — scaled dynamically relative to player size
   enemies: {
     count: 14,
-    largerSpawnChance: 0.56,   // ~56% spawn larger than the player's current size
-    minScaleVsPlayer: 0.45,    // Smallest relative spawn size
-    maxScaleVsPlayer: 1.85,    // Largest relative spawn size
-    edibleRatio: 0.62,         // Edible once chipped below 62% of player's current radius
-    chipFraction: 0.14,        // Fraction of enemy's current radius chipped off per bump
+    largerSpawnChance: 0.56,
+    minScaleVsPlayer: 0.45,
+    maxScaleVsPlayer: 1.85,
+    edibleRatio: 0.62,
+    chipFraction: 0.14,
     chipCooldown: 0.52,
     patrolSpeed: 72,
     chaseSpeed: 190,
@@ -134,8 +297,11 @@ export const CONFIG = {
     vacuoleStroke: "rgba(180, 230, 250, 0.34)",
     immuneBoostGlow: "rgba(120, 245, 255, 0.75)",
     enzymeColor: "rgba(180, 255, 230, 0.95)",
+    acceleratorCore: "rgba(215, 255, 245, 0.96)",
+    acceleratorGlow: "rgba(95, 245, 210, 0.42)",
+    acceleratorStroke: "rgba(165, 255, 235, 0.9)",
 
-    // Varied enemy cell palettes (same aesthetic as player, distinct tints)
+    // Varied enemy cell palettes
     enemyPalettes: [
       {
         coreGlow: "rgba(235, 185, 110, 0.22)",
