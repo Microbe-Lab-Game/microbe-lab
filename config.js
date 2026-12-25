@@ -95,7 +95,7 @@ export const CONFIG = {
   player: {
     baseRadius: 40,
     minRadius: 24,
-    maxRadius: 240,
+    maxRadius: 122,
     maxSpeed: 360,
     acceleration: 820,
     drag: 2.8,
@@ -293,7 +293,7 @@ export const CONFIG = {
     largerSpawnChance: 0.56,
     minScaleVsPlayer: 0.45,
     maxScaleVsPlayer: 1.85,
-    maxAbsoluteRadius: 135,    // Cap late-game enemy size so the dish never crowds
+    maxAbsoluteRadius: 138,    // Cap late-game enemy size so the dish never crowds
     edibleRatio: 0.62,
     chipFraction: 0.14,
     chipCooldown: 0.52,
