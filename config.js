@@ -3,10 +3,10 @@
  * WHAT: Single source of truth for all game settings, microscope magnification
  *       tiers, volume-based growth, relative enemy scaling, chipping combat,
  *       immune boost, Growth Accelerator molecules, the 18-mutation roster,
- *       and visual themes.
+ *       disease-themed level presets, and visual themes.
  * HOW:  Exported as a plain JavaScript object (`CONFIG`).
- * WHY:  Keeping numbers, colors, and mutations in one place lets us balance
- *       gameplay or add disease-themed levels without editing game logic.
+ * WHY:  Keeping numbers, colors, presets, and mutations in one place lets us
+ *       balance gameplay or add disease-themed levels without editing game logic.
  */
 
 export const CONFIG = {
@@ -32,6 +32,64 @@ export const CONFIG = {
     smoothing: 5.5,
     baseZoom: 1.0,
   },
+
+  // Disease-themed level presets for the Start Screen
+  presets: [
+    {
+      id: "virus",
+      name: "Viral Culture",
+      subtitle: "Fast RNA replication • x800 start",
+      badge: "RNA",
+      accent: "#7df9ff",
+      startMagIndex: 0,        // Starts zoomed in at x800
+      dnaType: "RNA",
+      dnaGoal: 6,
+      enemyCount: 16,
+      largerSpawnChance: 0.52,
+      foodCount: 80,
+      themeOverrides: {
+        backgroundInner: "#0a1628",
+        dishRimStroke: "rgba(130, 235, 255, 0.34)",
+        dishRimGlow: "rgba(70, 185, 230, 0.16)",
+      },
+    },
+    {
+      id: "parasite",
+      name: "Parasite Sample",
+      subtitle: "Balanced dark-field dish • x200 start",
+      badge: "DNA",
+      accent: "#7ef0c8",
+      startMagIndex: 2,        // Classic x200 start
+      dnaType: "DNA",
+      dnaGoal: 8,
+      enemyCount: 14,
+      largerSpawnChance: 0.56,
+      foodCount: 75,
+      themeOverrides: {
+        backgroundInner: "#0b1322",
+        dishRimStroke: "rgba(165, 215, 250, 0.30)",
+        dishRimGlow: "rgba(85, 150, 210, 0.14)",
+      },
+    },
+    {
+      id: "zen",
+      name: "Zen Observation",
+      subtitle: "Relaxed free-swim • No boss",
+      badge: "FREE",
+      accent: "#ffd88a",
+      startMagIndex: 2,
+      dnaType: "DNA",
+      dnaGoal: 0,              // 0 = endless observation mode
+      enemyCount: 8,
+      largerSpawnChance: 0.25,
+      foodCount: 95,
+      themeOverrides: {
+        backgroundInner: "#101720",
+        dishRimStroke: "rgba(220, 225, 195, 0.28)",
+        dishRimGlow: "rgba(155, 175, 145, 0.12)",
+      },
+    },
+  ],
 
   // Player single-cell physics (40px radius = 80px starting diameter)
   player: {
@@ -224,7 +282,7 @@ export const CONFIG = {
       name: "Chemo-Sense Pulse",
       category: "Defense",
       icon: "🧭",
-      desc: "Faint compass tick on your ring points to the nearest molecule.",
+      desc: "Membrane thickens and glows gently toward the nearest molecule.",
       maxStacks: 2,
     },
   ],
@@ -235,6 +293,7 @@ export const CONFIG = {
     largerSpawnChance: 0.56,
     minScaleVsPlayer: 0.45,
     maxScaleVsPlayer: 1.85,
+    maxAbsoluteRadius: 135,    // Cap late-game enemy size so the dish never crowds
     edibleRatio: 0.62,
     chipFraction: 0.14,
     chipCooldown: 0.52,
