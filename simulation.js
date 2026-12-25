@@ -5,9 +5,10 @@
  *       elastic bouncing, INDEPENDENT per-organelle spring inertia for BOTH
  *       player and enemy cells, organic spring-driven engulfment with bouncy
  *       membrane snap-back, random Brownian enzyme swarms, smooth under-cell
- *       blur alpha, varied flagella, and pure sound-event queueing.
- * HOW:  Updates player, enemies, food, camera, and magnification tier with
- *       zero DOM or Canvas references.
+ *       blur alpha, varied flagella, Growth Accelerator molecules, and the
+ *       18-mutation upgrade engine.
+ * HOW:  Updates player, enemies, food, molecules, camera, and magnification
+ *       tier with zero DOM or Canvas references.
  * WHY:  Keeps game logic clean, portable, and completely decoupled from rendering
  *       and audio.
  */
@@ -26,10 +27,10 @@ function createFlagellum(anchorOffset, index = 0, segments = 15) {
   for (let i = 0; i < segments; i++) {
     nodes.push({ x: 0, y: i * 4.5 });
   }
-  const lengthVars = [1.35, 1.75, 1.2, 1.6, 1.45];
-  const widthVars = [1.45, 1.15, 1.75, 1.0, 1.3];
-  const freqVars = [1.0, 0.78, 1.22, 0.88, 1.12];
-  const ampVars = [1.0, 1.28, 0.85, 1.15, 1.08];
+  const lengthVars = [1.35, 1.75, 1.2, 1.6, 1.45, 1.55, 1.28];
+  const widthVars = [1.45, 1.15, 1.75, 1.0, 1.3, 1.5, 1.1];
+  const freqVars = [1.0, 0.78, 1.22, 0.88, 1.12, 0.94, 1.18];
+  const ampVars = [1.0, 1.28, 0.85, 1.15, 1.08, 1.2, 0.92];
 
   const v = index % lengthVars.length;
   return {
@@ -84,6 +85,33 @@ function createEnzymes(count = 6) {
     });
   }
   return list;
+}
+
+function createAccelerator(world, aCfg, playerX = 0, playerY = 0, minDist = 260) {
+  let x = 0;
+  let y = 0;
+  const maxR = world.radius - 140;
+
+  for (let tries = 0; tries < 14; tries++) {
+    const p = randomPointInCircle(maxR);
+    x = p.x;
+    y = p.y;
+    if (Math.hypot(x - playerX, y - playerY) >= minDist) break;
+  }
+
+  const angle = Math.random() * Math.PI * 2;
+  const speed = aCfg.driftSpeed * (0.6 + Math.random() * 0.6);
+
+  return {
+    x,
+    y,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
+    radius: aCfg.radius,
+    rot: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() > 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.4),
+    phase: Math.random() * Math.PI * 2,
+  };
 }
 
 function createFoodMicrobe(world, foodCfg, minDistFromPlayer = 0, playerX = 0, playerY = 0, zoom = 1.0) {
@@ -221,8 +249,64 @@ function wrapAngle(a) {
   return a;
 }
 
+// Helper: pick up to 3 random unmaxed mutations for the picker overlay
+function rollMutationChoices(upgrades, config) {
+  const available = config.mutations.filter(
+    (m) => (upgrades[m.id] || 0) < (m.maxStacks || 4)
+  );
+  if (available.length === 0) return [];
+
+  // Fisher-Yates shuffle a shallow copy
+  const pool = [...available];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+
+  return pool.slice(0, 3).map((m) => ({
+    ...m,
+    currentLevel: upgrades[m.id] || 0,
+  }));
+}
+
+// Public API called by main.js when the player taps a mutation card
+export function applyMutation(state, mutationId) {
+  const p = state.player;
+  p.upgrades[mutationId] = (p.upgrades[mutationId] || 0) + 1;
+
+  // Immediate visual side-effect: extra flagellum appears right away
+  if (mutationId === "extra_flagella" && p.flagella.length < 7) {
+    const idx = p.flagella.length;
+    const spread = idx % 2 === 0 ? -(0.18 + idx * 0.08) : (0.18 + idx * 0.08);
+    const flag = createFlagellum(Math.max(-0.65, Math.min(0.65, spread)), idx, 15);
+    const backX = -Math.cos(p.heading);
+    const backY = -Math.sin(p.heading);
+    const perpX = -backY;
+    const perpY = backX;
+    for (let n = 0; n < flag.nodes.length; n++) {
+      flag.nodes[n].x = p.x + backX * (p.radius * 0.9 + n * 3) + perpX * (spread * p.radius);
+      flag.nodes[n].y = p.y + backY * (p.radius * 0.9 + n * 3) + perpY * (spread * p.radius);
+    }
+    p.flagella.push(flag);
+  }
+
+  state.mutationPicker.active = false;
+  state.mutationPicker.choices = [];
+  state.soundEvents.push({ type: "mutation_pick" });
+}
+
 export function createInitialState(config) {
-  const { world, player, food: fCfg, enemies: eCfg, parallaxLayers, camera, microscope: mCfg, theme } = config;
+  const {
+    world,
+    player,
+    food: fCfg,
+    accelerator: aCfg,
+    enemies: eCfg,
+    parallaxLayers,
+    camera,
+    microscope: mCfg,
+    theme,
+  } = config;
 
   const granules = [];
   for (let i = 0; i < 28; i++) {
@@ -269,9 +353,9 @@ export function createInitialState(config) {
   }
 
   const mitochondria = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const dist = 0.34 + Math.random() * 0.34;
+    const dist = 0.30 + Math.random() * 0.38;
     const mass = 0.9 + Math.random() * 1.1;
     mitochondria.push({
       angle,
@@ -280,7 +364,7 @@ export function createInitialState(config) {
       width: 2.8 + Math.random() * 1.4,
       rot: Math.random() * Math.PI * 2,
       phase: Math.random() * Math.PI * 2,
-      unlockAt: 0.12 + i * 0.14,
+      unlockAt: i < 4 ? 0.1 : 0.99, // Extra mitochondria revealed by Mito Bloom mutation
       mass,
       stiffness: 18 + Math.random() * 20,
       damping: 4.2 + Math.random() * 2.8,
@@ -295,6 +379,9 @@ export function createInitialState(config) {
   for (let i = 0; i < fCfg.count; i++) {
     foods.push(createFoodMicrobe(world, fCfg, player.baseRadius * 2.4, 0, 0, camera.baseZoom));
   }
+
+  // Spawn 1 Growth Accelerator molecule right away so the player can discover it early
+  const accelerators = [createAccelerator(world, aCfg, 0, 0, 260)];
 
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
   const enemies = [];
@@ -332,6 +419,11 @@ export function createInitialState(config) {
 
   return {
     time: 0,
+    acceleratorTimer: aCfg.respawnDelay,
+    mutationPicker: {
+      active: false,
+      choices: [],
+    },
     microscope: {
       magIndex: startMagIndex,
       magnification: mCfg.magnifications[startMagIndex],
@@ -355,6 +447,7 @@ export function createInitialState(config) {
       hitCooldown: 0,
       immuneBoostTimer: 0,
       hitFlash: 0,
+      upgrades: {}, // { mutationId: stackCount }
       nucleus: {
         mass: 2.0,
         stiffness: 16,
@@ -376,6 +469,7 @@ export function createInitialState(config) {
       flagella: [createFlagellum(-0.22, 0, 15), createFlagellum(0.22, 1, 15)],
     },
     foods,
+    accelerators,
     enemies,
     camera: {
       x: 0,
@@ -388,18 +482,46 @@ export function createInitialState(config) {
 }
 
 export function updateSimulation(state, input, config, dt) {
+  // Pause physics cleanly while the 3-card mutation picker is open
+  if (state.mutationPicker && state.mutationPicker.active) {
+    return;
+  }
+
   const {
     world,
     player: pCfg,
     food: fCfg,
+    accelerator: aCfg,
     enemies: eCfg,
     camera: cCfg,
     microscope: mCfg,
     theme,
   } = config;
   const p = state.player;
+  const u = p.upgrades || {};
   const scope = state.microscope;
   state.time += dt;
+
+  // Derived upgrade stats
+  const speedMult =
+    1 + (u.extra_flagella || 0) * 0.1 + (u.mito_bloom || 0) * 0.08;
+  const accelMult =
+    1 + (u.extra_flagella || 0) * 0.1 + (u.dense_cilia || 0) * 0.12;
+  const grabRange = fCfg.grabRange + (u.pseudopod_reach || 0) * 14;
+  const engulfDur = fCfg.engulfDuration * Math.pow(0.84, u.rapid_engulf || 0);
+  const digestDur =
+    fCfg.digestDuration *
+    Math.pow(0.82, u.hyper_enzymes || 0) *
+    Math.pow(0.9, u.er_ribbons || 0);
+  const volMult = 1 + (u.metabolic_eff || 0) * 0.25;
+  const dmgMult =
+    Math.pow(0.82, u.double_wall || 0) * Math.pow(0.88, u.elastic_rebound || 0);
+  const chipBonus = 1 + (u.spiked_ectoplasm || 0) * 0.22;
+  const knockbackMult = 1 + (u.elastic_rebound || 0) * 0.25;
+  const edibleRatio = Math.min(0.82, (eCfg.edibleRatio ?? 0.62) + (u.acidic_breakdown || 0) * 0.06);
+  const immuneDur = pCfg.immuneBoostDuration + (u.immune_plus || 0) * 0.35;
+  const immuneMult = pCfg.immuneBoostMultiplier + (u.immune_plus || 0) * 0.12;
+  const fleeRangeMult = 1 + (u.chromatic_shift || 0) * 0.22;
 
   p.prevVx = p.vx;
   p.prevVy = p.vy;
@@ -409,18 +531,18 @@ export function updateSimulation(state, input, config, dt) {
   if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 3.0);
   if (scope.transitionPulse > 0) scope.transitionPulse = Math.max(0, scope.transitionPulse - dt * 1.8);
 
-  const boostMult = p.immuneBoostTimer > 0 ? pCfg.immuneBoostMultiplier : 1.0;
+  const boostMult = p.immuneBoostTimer > 0 ? immuneMult : 1.0;
 
   if (input.active) {
-    p.vx += input.dirX * pCfg.acceleration * boostMult * dt;
-    p.vy += input.dirY * pCfg.acceleration * boostMult * dt;
+    p.vx += input.dirX * pCfg.acceleration * accelMult * boostMult * dt;
+    p.vy += input.dirY * pCfg.acceleration * accelMult * boostMult * dt;
   }
 
   const dragFactor = Math.max(0, 1 - pCfg.drag * dt);
   p.vx *= dragFactor;
   p.vy *= dragFactor;
 
-  const effectiveMaxSpeed = pCfg.maxSpeed * boostMult;
+  const effectiveMaxSpeed = pCfg.maxSpeed * speedMult * boostMult;
   let speed = Math.hypot(p.vx, p.vy);
   if (speed > effectiveMaxSpeed) {
     const scale = effectiveMaxSpeed / speed;
@@ -428,20 +550,21 @@ export function updateSimulation(state, input, config, dt) {
     p.vy *= scale;
     speed = effectiveMaxSpeed;
   }
-  p.speedRatio = Math.min(1, speed / pCfg.maxSpeed);
+  p.speedRatio = Math.min(1, speed / (pCfg.maxSpeed * speedMult));
 
   if (speed > 8) {
     const targetHeading = Math.atan2(p.vy, p.vx);
     const diff = wrapAngle(targetHeading - p.heading);
-    p.heading += diff * Math.min(1, dt * 8.5);
+    p.heading += diff * Math.min(1, dt * (8.5 + (u.dense_cilia || 0) * 1.4));
   }
 
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
+  // Thin elastic Petri dish edge so the cell can swim right up to the glass rim
   const distFromCenter = Math.hypot(p.x, p.y);
   const softStart = world.radius - world.wallSoftness - p.radius;
-  const hardLimit = world.radius - p.radius * 0.72;
+  const hardLimit = world.radius - p.radius * 0.86;
 
   let wallCompression = 0;
   const wallNormalAngle = distFromCenter > 0.0001 ? Math.atan2(p.y, p.x) : 0;
@@ -450,11 +573,11 @@ export function updateSimulation(state, input, config, dt) {
     const nx = p.x / distFromCenter;
     const ny = p.y / distFromCenter;
     const penetration = distFromCenter - softStart;
-    wallCompression = Math.min(1, penetration / (world.wallSoftness + p.radius * 0.3));
+    wallCompression = Math.min(1, penetration / (world.wallSoftness + p.radius * 0.25));
 
     const push = penetration * world.wallStiffness * dt;
-    p.vx -= nx * push * 7.5;
-    p.vy -= ny * push * 7.5;
+    p.vx -= nx * push * 6.5;
+    p.vy -= ny * push * 6.5;
 
     if (distFromCenter > hardLimit) {
       p.x = nx * hardLimit;
@@ -507,31 +630,68 @@ export function updateSimulation(state, input, config, dt) {
     scope.transitionPulse = 1.0;
   }
 
-  p.maxStomachs = Math.max(1, fCfg.baseStomachs + Math.max(0, stepsFromStart));
+  p.maxStomachs = Math.max(
+    1,
+    fCfg.baseStomachs + Math.max(0, stepsFromStart) + (u.extra_vacuole || 0)
+  );
   p.growthProgress = Math.min(
     1,
     Math.max(0, (p.radius - scope.tierBaseRadius) / (zoomOutRadius - scope.tierBaseRadius))
   );
 
-  const desiredFlagella = Math.min(5, 2 + Math.max(0, stepsFromStart));
-  while (p.flagella.length < desiredFlagella) {
-    const idx = p.flagella.length;
-    const spread = idx === 2 ? 0 : idx === 3 ? -0.44 : 0.44;
-    const flag = createFlagellum(spread, idx, 15);
-    const backX = -Math.cos(p.heading);
-    const backY = -Math.sin(p.heading);
-    const perpX = -backY;
-    const perpY = backX;
-    for (let n = 0; n < flag.nodes.length; n++) {
-      flag.nodes[n].x = p.x + backX * (p.radius * 0.9 + n * 3) + perpX * (spread * p.radius);
-      flag.nodes[n].y = p.y + backY * (p.radius * 0.9 + n * 3) + perpY * (spread * p.radius);
+  // Growth Accelerator molecule spawning & pickup
+  if (state.accelerators.length < aCfg.maxActive) {
+    state.acceleratorTimer -= dt;
+    if (state.acceleratorTimer <= 0) {
+      state.accelerators.push(createAccelerator(world, aCfg, p.x, p.y, 340));
+      state.acceleratorTimer = aCfg.respawnDelay;
     }
-    p.flagella.push(flag);
+  }
+
+  for (let i = state.accelerators.length - 1; i >= 0; i--) {
+    const a = state.accelerators[i];
+    a.x += a.vx * dt;
+    a.y += a.vy * dt;
+    a.rot += a.rotSpeed * dt;
+
+    const ad = Math.hypot(a.x, a.y);
+    const aLimit = world.radius - a.radius - 28;
+    if (ad > aLimit && ad > 0.0001) {
+      const anx = a.x / ad;
+      const any = a.y / ad;
+      a.x = anx * aLimit;
+      a.y = any * aLimit;
+      const dot = a.vx * anx + a.vy * any;
+      if (dot > 0) {
+        a.vx -= 2 * dot * anx;
+        a.vy -= 2 * dot * any;
+      }
+    }
+
+    const dist = Math.hypot(a.x - p.x, a.y - p.y);
+    if (dist <= p.radius + a.radius + aCfg.grabPadding) {
+      state.accelerators.splice(i, 1);
+      const choices = rollMutationChoices(p.upgrades, config);
+      if (choices.length > 0) {
+        state.mutationPicker.active = true;
+        state.mutationPicker.choices = choices;
+        state.soundEvents.push({ type: "mutation_open" });
+        return; // Freeze right on pickup so the picker feels crisp
+      }
+    }
+  }
+
+  // Adaptive Recovery: tiny steady growth while digesting prey
+  if ((u.adaptive_recovery || 0) > 0 && p.digesting.length > 0 && p.targetRadius < pCfg.maxRadius) {
+    p.targetRadius = Math.min(
+      pCfg.maxRadius,
+      p.targetRadius + (u.adaptive_recovery * 0.85) * dt
+    );
   }
 
   // Enemy cells with independent organelle inertia
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
-  const edibleThreshold = p.radius * (eCfg.edibleRatio ?? 0.62);
+  const edibleThreshold = p.radius * edibleRatio;
 
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
@@ -560,7 +720,7 @@ export function updateSimulation(state, input, config, dt) {
     if (e.targetRadius <= edibleThreshold) {
       e.state = "edible";
     } else if (e.radius < p.radius * 0.96) {
-      e.state = dist < eCfg.detectRange * 0.85 ? "flee" : "patrol";
+      e.state = dist < eCfg.detectRange * 0.85 * fleeRangeMult ? "flee" : "patrol";
     } else if (e.radius > p.radius * 1.06) {
       if (e.state !== "chase" && dist < eCfg.detectRange) {
         e.state = "chase";
@@ -631,7 +791,7 @@ export function updateSimulation(state, input, config, dt) {
     }
 
     const ed = Math.hypot(e.x, e.y);
-    const eLimit = world.radius - e.radius - 35;
+    const eLimit = world.radius - e.radius - 16;
     if (ed > eLimit && ed > 0.0001) {
       const enx = e.x / ed;
       const eny = e.y / ed;
@@ -679,7 +839,7 @@ export function updateSimulation(state, input, config, dt) {
 
     const activeCount = p.digesting.length + p.engulfing.length;
     if (e.state === "edible" && activeCount < p.maxStomachs) {
-      if (dist <= p.radius + fCfg.grabRange + e.radius * 0.45) {
+      if (dist <= p.radius + grabRange + e.radius * 0.45) {
         const rx = e.x - p.x;
         const ry = e.y - p.y;
         const angle = Math.atan2(ry, rx);
@@ -696,7 +856,7 @@ export function updateSimulation(state, input, config, dt) {
           progress: 0,
           swirlDir: Math.random() > 0.5 ? 1 : -1,
           phase: e.phase,
-          volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95),
+          volume: Math.pow(e.radius, 3) * (fCfg.volumeGainScale ?? 0.95) * volMult,
           mass: 1.4 + Math.random() * 0.5,
         });
         state.enemies.splice(i, 1);
@@ -706,20 +866,20 @@ export function updateSimulation(state, input, config, dt) {
 
     if (e.state !== "edible" && dist < p.radius + e.radius) {
       if (p.radius >= e.radius && e.chipCooldown <= 0) {
-        const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14);
+        const loss = e.targetRadius * (eCfg.chipFraction ?? 0.14) * chipBonus;
         e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius - loss);
         e.chipCooldown = eCfg.chipCooldown;
         e.hitFlash = 1.0;
-        e.vx -= nx * eCfg.knockbackSpeed;
-        e.vy -= ny * eCfg.knockbackSpeed;
+        e.vx -= nx * eCfg.knockbackSpeed * knockbackMult;
+        e.vy -= ny * eCfg.knockbackSpeed * knockbackMult;
         p.vx += nx * 70;
         p.vy += ny * 70;
         state.soundEvents.push({ type: "chip" });
       } else if (e.radius > p.radius && p.hitCooldown <= 0) {
-        const playerLoss = p.targetRadius * (pCfg.damageRadiusLoss ?? 0.11);
+        const playerLoss = p.targetRadius * (pCfg.damageRadiusLoss ?? 0.11) * dmgMult;
         p.targetRadius = Math.max(pCfg.minRadius, p.targetRadius - playerLoss);
         p.hitCooldown = pCfg.hitCooldown;
-        p.immuneBoostTimer = pCfg.immuneBoostDuration;
+        p.immuneBoostTimer = immuneDur;
         p.hitFlash = 1.0;
         p.vx += nx * pCfg.knockbackSpeed;
         p.vy += ny * pCfg.knockbackSpeed;
@@ -728,7 +888,7 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-  // Pairwise enemy-to-enemy elastic bounce (prevents cells overlapping)
+  // Pairwise enemy-to-enemy elastic bounce
   for (let i = 0; i < state.enemies.length; i++) {
     const a = state.enemies[i];
     if (a.state === "edible") continue;
@@ -778,14 +938,27 @@ export function updateSimulation(state, input, config, dt) {
     state.enemies.push(createEnemyCell(world, eCfg, paletteCount, p.x, p.y, p.radius, 380));
   }
 
-  const grabLimit = p.radius + fCfg.grabRange;
+  // Drifting food microbes + gentle pull from Bioluminescent Core mutation
+  const grabLimit = p.radius + grabRange;
+  const pullLevel = u.biolum_core || 0;
   for (let i = state.foods.length - 1; i >= 0; i--) {
     const f = state.foods[i];
+
+    const dx = f.x - p.x;
+    const dy = f.y - p.y;
+    const dist = Math.hypot(dx, dy) || 0.0001;
+
+    if (pullLevel > 0 && dist < p.radius + 110 + pullLevel * 45) {
+      const pullForce = (26 + pullLevel * 20) * dt;
+      f.vx -= (dx / dist) * pullForce;
+      f.vy -= (dy / dist) * pullForce;
+    }
+
     f.x += f.vx * dt;
     f.y += f.vy * dt;
 
     const fd = Math.hypot(f.x, f.y);
-    const fLimit = world.radius - f.radius - 20;
+    const fLimit = world.radius - f.radius - 12;
     if (fd > fLimit && fd > 0.0001) {
       const fnx = f.x / fd;
       const fny = f.y / fd;
@@ -797,10 +970,6 @@ export function updateSimulation(state, input, config, dt) {
         f.vy -= 2 * dot * fny;
       }
     }
-
-    const dx = f.x - p.x;
-    const dy = f.y - p.y;
-    const dist = Math.hypot(dx, dy);
 
     const foodBand = Math.max(10, f.radius * 2.2);
     const rawUnder = (p.radius + foodBand * 0.5 - dist) / foodBand;
@@ -821,7 +990,7 @@ export function updateSimulation(state, input, config, dt) {
         progress: 0,
         swirlDir: Math.random() > 0.5 ? 1 : -1,
         phase: f.phase,
-        volume: Math.pow(f.radius * 1.45, 3) * (fCfg.volumeGainScale ?? 0.95),
+        volume: Math.pow(f.radius * 1.45, 3) * (fCfg.volumeGainScale ?? 0.95) * volMult,
         mass: 0.75 + Math.random() * 0.45,
       });
       state.foods.splice(i, 1);
@@ -835,9 +1004,10 @@ export function updateSimulation(state, input, config, dt) {
   }
 
   // Fluid, organic engulfment with bouncy elastic membrane snap-back impulse
+  const bonusEnzymes = (u.hyper_enzymes || 0) * 3;
   for (let i = p.engulfing.length - 1; i >= 0; i--) {
     const e = p.engulfing[i];
-    e.progress += dt / Math.max(0.65, fCfg.engulfDuration);
+    e.progress += dt / Math.max(0.32, engulfDur);
 
     const targetX = p.nucleus ? p.nucleus.ox * 0.4 : 0;
     const targetY = p.nucleus ? p.nucleus.oy * 0.4 : 0;
@@ -880,7 +1050,7 @@ export function updateSimulation(state, input, config, dt) {
         volume: e.volume,
         mass: eMass,
         driftSeed: Math.random() * Math.PI * 2,
-        enzymes: createEnzymes(e.kind === "enemy" ? 9 : 5),
+        enzymes: createEnzymes((e.kind === "enemy" ? 9 : 5) + bonusEnzymes),
       });
 
       state.soundEvents.push({
@@ -906,7 +1076,7 @@ export function updateSimulation(state, input, config, dt) {
   for (let i = p.digesting.length - 1; i >= 0; i--) {
     const v = p.digesting[i];
     const prevProgress = v.progress;
-    v.progress += dt / fCfg.digestDuration;
+    v.progress += dt / Math.max(1.2, digestDur);
 
     const driftAngle = v.driftSeed + state.time * 0.35;
     const targetR = p.radius * Math.max(0.18, 0.42 * (1 - v.progress * 0.4));
@@ -971,7 +1141,7 @@ export function updateSimulation(state, input, config, dt) {
 
   p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 5.2);
 
-  // Spring-damped squishy soft-body membrane (slightly bouncier damping = 6.2)
+  // Spring-damped squishy soft-body membrane (bouncy damping = 6.2)
   const count = pCfg.membranePoints;
   const wallDist = world.radius - distFromCenter;
 
@@ -983,15 +1153,15 @@ export function updateSimulation(state, input, config, dt) {
 
     let targetOffset = wave;
 
-    if (wallDist < p.radius + 40) {
+    if (wallDist < p.radius + 26) {
       const angleDiff = wrapAngle(theta - wallNormalAngle);
       const cosDiff = Math.cos(angleDiff);
-      const proximity = Math.max(wallCompression, Math.max(0, 1 - (wallDist - p.radius * 0.7) / 40));
+      const proximity = Math.max(wallCompression, Math.max(0, 1 - (wallDist - p.radius * 0.85) / 26));
       if (cosDiff > 0) {
-        targetOffset -= proximity * Math.pow(cosDiff, 1.4) * 0.36;
+        targetOffset -= proximity * Math.pow(cosDiff, 1.4) * 0.30;
       }
       const sideFactor = Math.sin(angleDiff) * Math.sin(angleDiff);
-      targetOffset += proximity * sideFactor * 0.20;
+      targetOffset += proximity * sideFactor * 0.16;
     }
 
     const stiffness = 92;
