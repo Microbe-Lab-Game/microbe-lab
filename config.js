@@ -39,7 +39,7 @@ export const CONFIG = {
     {
       id: "virus",
       name: "Coronavirus (SARS-CoV-2)",
-      subtitle: "3D wireframe spike spheres • RNA • x800",
+      subtitle: "2D spiked lipid envelope • RNA • x800",
       badge: "RNA",
       accent: "#7df9ff",
       enemyFamily: "virus",
@@ -239,13 +239,14 @@ export const CONFIG = {
       maxStacks: 4,
     },
     {
-      id: "rapid_engulf",
-      name: "Rapid Engulfment",
-      category: "Digestion",
-      icon: "🌀",
-      desc: "Membrane wraps, seals, and pulls prey inside faster.",
+      id: "cytokine_cloud",
+      name: "Cytokine Cloud",
+      category: "Defense",
+      icon: "🫧",
+      desc: "Periodically secretes a cloud of cytokine spores that weaken nearby enemies.",
       maxStacks: 4,
     },
+
     {
       id: "hyper_enzymes",
       name: "Hyperactive Enzymes",
