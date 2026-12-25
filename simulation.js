@@ -717,19 +717,24 @@ export function updateSimulation(state, input, config, dt) {
       e.underCellAlpha = 0;
     }
 
+    const zoomScale = 1 / Math.max(0.1, state.camera.zoom);
+    const detectRange = eCfg.detectRange * zoomScale;
+    const loseRange = eCfg.loseRange * zoomScale;
+
     if (e.targetRadius <= edibleThreshold) {
       e.state = "edible";
     } else if (e.radius < p.radius * 0.96) {
-      e.state = dist < eCfg.detectRange * 0.85 * fleeRangeMult ? "flee" : "patrol";
+      e.state = dist < detectRange * 0.85 * fleeRangeMult ? "flee" : "patrol";
     } else if (e.radius > p.radius * 1.06) {
-      if (e.state !== "chase" && dist < eCfg.detectRange) {
+      if (e.state !== "chase" && dist < detectRange) {
         e.state = "chase";
-      } else if (e.state === "chase" && dist > eCfg.loseRange) {
+      } else if (e.state === "chase" && dist > loseRange) {
         e.state = "patrol";
       }
     } else {
       e.state = "patrol";
     }
+
 
     let targetSpeed = eCfg.patrolSpeed;
     if (e.state === "chase") {
