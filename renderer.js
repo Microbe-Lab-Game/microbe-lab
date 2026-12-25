@@ -3,13 +3,12 @@
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab.
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       drifting food microbes, glowing hexagonal Growth Accelerator molecules,
+ *       loose DNA/RNA strand fragments, the Apex Pathogen final boss,
  *       matching-aesthetic enemy cells WITH independently sloshing internals,
  *       organic mitosis pinching animation, armored rim telegraphing,
  *       player cell with a smooth U-shaped phagocytic cup, all visual
- *       mutations (double wall, dense cilia, micro-spikes, mitochondria,
- *       ER ribbons, bioluminescent halo, chromatic shift, proximity-based
- *       membrane chemo-sense glow), varied tapering flagella, random Brownian
- *       enzyme clouds, immune boost halo, and microscope magnification HUD.
+ *       mutations, varied tapering flagella, random Brownian enzyme clouds,
+ *       immune boost halo, and microscope magnification + DNA/RNA HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -221,7 +220,6 @@ function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom
   ctx.restore();
 }
 
-// Glowing hexagonal Growth Accelerator molecule (triggers 3-card mutation picker)
 function drawAccelerator(ctx, a, time, theme, zoom) {
   const pulse = 1 + Math.sin(time * 3.6 + a.phase) * 0.1;
   const r = Math.max(a.radius * pulse, 6.5 / Math.max(0.3, zoom));
@@ -257,6 +255,113 @@ function drawAccelerator(ctx, a, time, theme, zoom) {
   ctx.beginPath();
   ctx.arc(0, 0, r * 0.36, 0, Math.PI * 2);
   ctx.fill();
+
+  ctx.restore();
+}
+
+function drawDnaDrop(ctx, d, time) {
+  const pulse = 0.75 + Math.sin(time * 7 + d.rot) * 0.25;
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  ctx.rotate(d.rot);
+  ctx.globalAlpha = Math.min(1, d.life / 2.5) * pulse;
+
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 18);
+  glow.addColorStop(0, "rgba(120, 255, 220, 0.75)");
+  glow.addColorStop(1, "rgba(120, 255, 220, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(180, 255, 235, 0.95)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-10, -4);
+  ctx.bezierCurveTo(-4, 6, 4, -6, 10, 4);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(120, 210, 255, 0.95)";
+  ctx.beginPath();
+  ctx.moveTo(-10, 4);
+  ctx.bezierCurveTo(-4, -6, 4, 6, 10, -4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawBoss(ctx, b, time) {
+  const r = b.radius;
+  ctx.save();
+
+  drawTrailingFlagella(ctx, b.flagella, "rgba(255, 130, 155, 0.55)");
+
+  // Orbiting viral/pathogen corona spikes
+  const spikeCount = b.isVirus ? 14 : 10;
+  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.95)" : "rgba(255, 115, 145, 0.72)";
+  ctx.fillStyle = "rgba(255, 95, 135, 0.35)";
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < spikeCount; i++) {
+    const a = (i / spikeCount) * Math.PI * 2 + b.phase * 0.45;
+    const bx = b.x + Math.cos(a) * r;
+    const by = b.y + Math.sin(a) * r;
+    const tx = b.x + Math.cos(a) * (r + (b.isVirus ? 18 : 12));
+    const ty = b.y + Math.sin(a) * (r + (b.isVirus ? 18 : 12));
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tx, ty, b.isVirus ? 3.8 : 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Main boss membrane
+  const pts = [];
+  const count = 32;
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2;
+    const wobble = Math.sin(theta * 4 + time * 3.1) * 0.045;
+    const lr = r * (1 + wobble);
+    pts.push({
+      x: b.x + Math.cos(theta) * lr,
+      y: b.y + Math.sin(theta) * lr,
+    });
+  }
+
+  traceSmoothClosedLoop(ctx, pts);
+  const grad = ctx.createRadialGradient(b.x, b.y, r * 0.1, b.x, b.y, r * 1.25);
+  grad.addColorStop(0, "rgba(255, 90, 125, 0.34)");
+  grad.addColorStop(1, "rgba(110, 22, 48, 0.24)");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.strokeStyle = b.hitFlash > 0.1 ? "rgba(255,255,255,0.98)" : "rgba(255, 165, 185, 0.92)";
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Boss nucleus
+  const nucGrad = ctx.createRadialGradient(b.x, b.y, r * 0.05, b.x, b.y, r * 0.38);
+  nucGrad.addColorStop(0, "rgba(255, 225, 235, 0.96)");
+  nucGrad.addColorStop(0.6, "rgba(255, 90, 130, 0.72)");
+  nucGrad.addColorStop(1, "rgba(255, 90, 130, 0)");
+  ctx.fillStyle = nucGrad;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, r * 0.38, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Boss HP arc
+  const hpRatio = Math.max(0, b.hp / b.maxHp);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, r + 26, -Math.PI * 0.75, Math.PI * 0.75);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 105, 140, 0.95)";
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, r + 26, -Math.PI * 0.75, -Math.PI * 0.75 + Math.PI * 1.5 * hpRatio);
+  ctx.stroke();
 
   ctx.restore();
 }
@@ -305,7 +410,6 @@ function drawEnemyCell(ctx, e, time, theme) {
       Math.cos(theta * 5 - time * 1.4 + e.phase) * 0.02;
     let lr = r * (1 + wobble);
 
-    // Smooth peanut/figure-eight elongation and pinch during mitosis
     if (e.state === "mitosis") {
       const mp = e.mitosisProgress ?? 0;
       const rel = theta - (e.mitosisAxis ?? 0);
@@ -341,7 +445,6 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Slightly thicker rim telegraphs armored/apex enemies that must be flanked from behind
   ctx.strokeStyle = e.hitFlash > 0.1 ? "rgba(255, 255, 255, 0.95)" : pal.membraneStroke;
   ctx.lineWidth = e.armored ? 2.1 : 1.2;
   ctx.stroke();
@@ -395,7 +498,6 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  // Enemy nucleus (splits into two drifting daughter nuclei during mitosis)
   if (e.state === "mitosis") {
     const mp = e.mitosisProgress ?? 0;
     const axis = e.mitosisAxis ?? 0;
@@ -688,7 +790,6 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  // Subtle proximity-based chemo-sense: membrane thickens & glows gently toward nearest accelerator
   if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
     let nearest = null;
     let bestD = Infinity;
@@ -827,7 +928,7 @@ function drawPlayerCell(ctx, state, config) {
 }
 
 function drawHUD(ctx, viewW, viewH, state) {
-  const { player, microscope: scope } = state;
+  const { player, microscope: scope, dna, boss, camera } = state;
 
   ctx.save();
   ctx.font = "500 12px system-ui, -apple-system, sans-serif";
@@ -842,6 +943,41 @@ function drawHUD(ctx, viewW, viewH, state) {
   ctx.fillRect(barX, barY, barW, barH);
   ctx.fillStyle = "rgba(125, 230, 240, 0.85)";
   ctx.fillRect(barX, barY, barW * player.growthProgress, barH);
+
+  // DNA / RNA sequence counter (hidden in Zen mode where goal === 0)
+  if (dna && dna.goal > 0) {
+    const dy = barY + 22;
+    const ratio = Math.min(1, dna.collected / dna.goal);
+    ctx.fillStyle = "rgba(175, 250, 230, 0.88)";
+    ctx.fillText(`${dna.type}: ${dna.collected}/${dna.goal}`, barX, dy);
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillRect(barX, dy + 4, barW, barH);
+    ctx.fillStyle = boss ? "rgba(255, 110, 145, 0.92)" : "rgba(110, 245, 205, 0.9)";
+    ctx.fillRect(barX, dy + 4, barW * ratio, barH);
+  }
+
+  // Off-screen boss direction indicator
+  if (boss) {
+    const sx = viewW / 2 + (boss.x - camera.x) * camera.zoom;
+    const sy = viewH / 2 + (boss.y - camera.y) * camera.zoom;
+    if (sx < 24 || sx > viewW - 24 || sy < 24 || sy > viewH - 24) {
+      const ang = Math.atan2(sy - viewH / 2, sx - viewW / 2);
+      const r = Math.min(viewW, viewH) * 0.42;
+      const ix = viewW / 2 + Math.cos(ang) * r;
+      const iy = viewH / 2 + Math.sin(ang) * r;
+      ctx.save();
+      ctx.translate(ix, iy);
+      ctx.rotate(ang);
+      ctx.fillStyle = "rgba(255, 105, 140, 0.92)";
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-6, -6);
+      ctx.lineTo(-6, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
 
   const activeCount = player.digesting.length + player.engulfing.length;
   const pipY = viewH - 22;
@@ -874,7 +1010,7 @@ function drawHUD(ctx, viewW, viewH, state) {
 }
 
 export function renderFrame(ctx, viewW, viewH, state, config) {
-  const { camera, layers, foods, accelerators, enemies, time } = state;
+  const { camera, layers, foods, accelerators, dnaDrops, enemies, boss, time } = state;
   const { world, theme } = config;
 
   const bgGrad = ctx.createRadialGradient(
@@ -923,8 +1059,16 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
       drawAccelerator(ctx, a, time, theme, camera.zoom);
     }
   }
+  if (dnaDrops) {
+    for (const d of dnaDrops) {
+      drawDnaDrop(ctx, d, time);
+    }
+  }
   for (const e of enemies) {
     drawEnemyCell(ctx, e, time, theme);
+  }
+  if (boss) {
+    drawBoss(ctx, boss, time);
   }
   drawPlayerCell(ctx, state, config);
 
