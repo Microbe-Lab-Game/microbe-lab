@@ -790,7 +790,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-    if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
+  if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
     let nearest = null;
     let bestD = Infinity;
     for (const a of state.accelerators) {
