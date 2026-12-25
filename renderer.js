@@ -2,12 +2,13 @@
  * renderer.js
  * WHAT: Read-only Canvas 2D renderer for Microbe Lab.
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
- *       food microbes & weakened enemies with smooth membrane-crossing blur,
+ *       drifting food microbes, glowing hexagonal Growth Accelerator molecules,
  *       matching-aesthetic enemy cells WITH independently sloshing internals,
- *       player cell with a smooth U-shaped phagocytic cup (inspired by real
- *       white-blood-cell phagocytosis), varied tapering flagella, independent
- *       organelles, random Brownian enzyme clouds, immune boost halo, and
- *       microscope magnification HUD.
+ *       player cell with a smooth U-shaped phagocytic cup, all visual
+ *       mutations (double wall, dense cilia, micro-spikes, mitochondria,
+ *       ER ribbons, bioluminescent halo, chromatic shift, chemo-sense tick),
+ *       varied tapering flagella, random Brownian enzyme clouds, immune boost
+ *       halo, and microscope magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -48,8 +49,6 @@ function getBaseMembranePoint(player, pCfg, theta) {
   };
 }
 
-// Smooth, continuous double-walled membrane loop featuring a rounded
-// U-shaped phagocytic cup that flows around food/enemies and pinches shut.
 function getMembranePoints(player, pCfg) {
   const drawCount = 68;
   const pts = [];
@@ -63,8 +62,7 @@ function getMembranePoints(player, pCfg) {
 
     for (const e of player.engulfing) {
       const p = Math.min(1, Math.max(0, e.progress));
-      // Relax the cup smoothly back to a circle as the vacuole finishes sealing
-      if (p >= 0.96) continue;
+      if (p >= 0.88) continue;
 
       const rx = e.rx ?? Math.cos(e.angle) * e.dist * player.radius;
       const ry = e.ry ?? Math.sin(e.angle) * e.dist * player.radius;
@@ -75,28 +73,23 @@ function getMembranePoints(player, pCfg) {
       const wedgeWidth = 0.72;
       if (absAd >= wedgeWidth) continue;
 
-      const u = ad / wedgeWidth; // -1 (left arm) .. 0 (bay back) .. +1 (right arm)
+      const u = ad / wedgeWidth;
       const cosE = Math.cos(cupAngle);
       const sinE = Math.sin(cupAngle);
       const perpX = -sinE;
       const perpY = cosE;
 
-      // Smooth rise -> hold wrap -> pinch close -> relax back into circle
-      const openEnv = Math.sin((p / 0.96) * Math.PI);
+      const openEnv = Math.sin((p / 0.88) * Math.PI);
       const smoothEnv = openEnv * openEnv;
 
-      // As p goes 0 -> 0.75, the two rounded arms curl inward to seal the mouth
-      const wrapT = Math.min(1, Math.max(0, (p - 0.15) / 0.60));
+      const wrapT = Math.min(1, Math.max(0, (p - 0.15) / 0.56));
       const smoothWrap = wrapT * wrapT * (3 - 2 * wrapT);
 
       const foodX = player.x + rx;
       const foodY = player.y + ry;
       const foodDist = Math.hypot(rx, ry);
 
-      // Radius of the inner U-shaped bay hugging the prey
       const bayR = Math.max(e.radius + 5.0, player.radius * 0.22);
-
-      // Center of the bay sits around the prey when reaching, then pulls inward
       const cupCenterDist = Math.max(
         player.radius * 0.66,
         Math.min(player.radius * 1.12, foodDist)
@@ -104,13 +97,9 @@ function getMembranePoints(player, pCfg) {
       const cx = player.x + cosE * cupCenterDist;
       const cy = player.y + sinE * cupCenterDist;
 
-      // Build a continuous rounded C/U curve around the prey:
-      // u = 0 sits at the back of the bay; u = +/-1 sweep around the outer flanks
-      // and curve toward each other at the front as smoothWrap approaches 1.
       const sweepMax = Math.PI * (0.58 + 0.36 * smoothWrap);
       const localAngle = u * sweepMax;
 
-      // Radial thickness of the curving cup arms
       const armOffset = bayR * (0.92 + 0.12 * smoothEnv);
       const tx =
         cx - cosE * Math.cos(localAngle) * armOffset +
@@ -119,11 +108,9 @@ function getMembranePoints(player, pCfg) {
         cy - sinE * Math.cos(localAngle) * armOffset +
         perpY * Math.sin(localAngle) * armOffset;
 
-      // Smoothly blend the cup edges back into the main circular membrane
       const edgeFade = Math.cos(u * (Math.PI / 2));
       const blend = edgeFade * edgeFade * smoothEnv;
 
-      // Nudge slightly toward the actual prey center so the cup tracks inertia
       const trackX = tx + (foodX - cx) * 0.35 * smoothEnv;
       const trackY = ty + (foodY - cy) * 0.35 * smoothEnv;
 
@@ -137,8 +124,6 @@ function getMembranePoints(player, pCfg) {
   return pts;
 }
 
-// Normal-based inset keeps the double-walled membrane smooth and parallel
-// even around the curved arms of the phagocytic cup.
 function getInsetPoints(pts, insetPx) {
   const len = pts.length;
   const inner = [];
@@ -231,6 +216,49 @@ function drawSingleFood(ctx, x, y, radius, phase, wobbleSpeed, time, theme, zoom
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
+
+  ctx.restore();
+}
+
+// Glowing hexagonal Growth Accelerator molecule (triggers 3-card mutation picker)
+function drawAccelerator(ctx, a, time, theme, zoom) {
+  const pulse = 1 + Math.sin(time * 3.6 + a.phase) * 0.1;
+  const r = Math.max(a.radius * pulse, 6.5 / Math.max(0.3, zoom));
+
+  ctx.save();
+  ctx.translate(a.x, a.y);
+
+  // Soft outer bioluminescent aura
+  const grad = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.6);
+  grad.addColorStop(0, theme.acceleratorGlow || "rgba(95, 245, 210, 0.42)");
+  grad.addColorStop(1, "rgba(95, 245, 210, 0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(a.rot);
+
+  // Outer hexagonal crystal lattice
+  ctx.strokeStyle = theme.acceleratorStroke || "rgba(165, 255, 235, 0.9)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const vx = Math.cos(ang) * r;
+    const vy = Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  // Inner counter-rotated diamond core
+  ctx.rotate(-a.rot * 2.1);
+  ctx.fillStyle = theme.acceleratorCore || "rgba(215, 255, 245, 0.96)";
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.36, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
@@ -375,13 +403,98 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.restore();
 }
 
+function drawMitochondria(ctx, player, time, theme, mitoLevel) {
+  if (!player.mitochondria) return;
+  const visibleLimit = 4 + mitoLevel * 2;
+
+  ctx.save();
+  ctx.strokeStyle = theme.vacuoleStroke;
+  ctx.fillStyle = "rgba(180, 240, 225, 0.14)";
+  ctx.lineWidth = 1;
+
+  for (let i = 0; i < Math.min(player.mitochondria.length, visibleLimit); i++) {
+    const m = player.mitochondria[i];
+    const angle = m.angle + Math.sin(time * 0.25 + m.phase) * 0.08;
+    const dist = m.dist * player.radius;
+    const mx = player.x + Math.cos(angle) * dist + (m.ox ?? 0);
+    const my = player.y + Math.sin(angle) * dist + (m.oy ?? 0);
+
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    ctx.translate(mx, my);
+    ctx.rotate(m.rot + time * 0.1);
+
+    ctx.beginPath();
+    ctx.ellipse(0, 0, m.length * 0.5, m.width * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(-m.length * 0.28, 0);
+    ctx.quadraticCurveTo(-m.length * 0.1, -m.width * 0.28, 0, 0);
+    ctx.quadraticCurveTo(m.length * 0.1, m.width * 0.28, m.length * 0.28, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme, erLevel) {
+  if (erLevel <= 0 && player.growthProgress < 0.25) return;
+  const arcs = Math.min(5, 1 + erLevel + Math.floor(player.growthProgress * 1.5));
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(0.65, 0.26 + erLevel * 0.1);
+  ctx.strokeStyle = theme.cellMembraneStroke;
+  ctx.lineWidth = 1.0 + erLevel * 0.15;
+  ctx.lineCap = "round";
+
+  for (let i = 0; i < arcs; i++) {
+    const r = nucR * (1.45 + i * 0.28);
+    const start = player.heading + i * 1.6 + Math.sin(time * 0.6 + i) * 0.14;
+    ctx.beginPath();
+    ctx.arc(nucX, nucY, r, start, start + 1.55);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawPlayerCell(ctx, state, config) {
   const { player, time } = state;
   const { player: pCfg, food: fCfg, theme } = config;
+  const u = player.upgrades || {};
   const pts = getMembranePoints(player, pCfg);
   const speed = player.speedRatio;
   const glowX = player.internalOffsetX ?? 0;
   const glowY = player.internalOffsetY ?? 0;
+
+  const grabRange = fCfg.grabRange + (u.pseudopod_reach || 0) * 14;
+  const ciliaCount = pCfg.ciliaCount + (u.dense_cilia || 0) * 14;
+  const wallLevel = u.double_wall || 0;
+  const spikeLevel = u.spiked_ectoplasm || 0;
+  const biolumLevel = u.biolum_core || 0;
+  const chromLevel = u.chromatic_shift || 0;
+  const mitoLevel = u.mito_bloom || 0;
+  const erLevel = u.er_ribbons || 0;
+  const chemoLevel = u.chemo_sense || 0;
+
+  // Bioluminescent Core expanded outer halo
+  if (biolumLevel > 0) {
+    ctx.save();
+    const bR = player.radius * (1.4 + biolumLevel * 0.35);
+    const bGrad = ctx.createRadialGradient(player.x, player.y, player.radius * 0.4, player.x, player.y, bR);
+    bGrad.addColorStop(0, `rgba(140, 248, 255, ${0.12 + biolumLevel * 0.05})`);
+    bGrad.addColorStop(1, "rgba(140, 248, 255, 0)");
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, bR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   if (player.immuneBoostTimer > 0) {
     const pulse = 1 + Math.sin(time * 18) * 0.08;
@@ -403,23 +516,50 @@ function drawPlayerCell(ctx, state, config) {
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 8]);
     ctx.beginPath();
-    ctx.arc(player.x, player.y, player.radius + fCfg.grabRange, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, player.radius + grabRange, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
+  // Chemo-Sense Pulse: faint compass tick pointing to nearest Growth Accelerator
+  if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
+    let nearest = null;
+    let bestD = Infinity;
+    for (const a of state.accelerators) {
+      const d = Math.hypot(a.x - player.x, a.y - player.y);
+      if (d < bestD) {
+        bestD = d;
+        nearest = a;
+      }
+    }
+    if (nearest) {
+      const ang = Math.atan2(nearest.y - player.y, nearest.x - player.x);
+      const tickR = player.radius + grabRange;
+      ctx.save();
+      ctx.strokeStyle = theme.acceleratorStroke || "rgba(165, 255, 235, 0.9)";
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, tickR, ang - 0.14, ang + 0.14);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   drawTrailingFlagella(ctx, player.flagella, theme.cellCiliaStroke);
 
+  // Outer cilia fringe (scales denser & longer with Dense Cilia mutation)
   const backX = -Math.cos(player.heading);
   const backY = -Math.sin(player.heading);
   const beatSpeed = 5 + speed * 14;
+  const ciliaBaseLen = 5.5 + (u.dense_cilia || 0) * 1.6;
   ctx.strokeStyle = theme.cellCiliaStroke;
   ctx.lineWidth = 1;
   ctx.lineCap = "round";
   ctx.beginPath();
 
-  const ciliaStep = pts.length / pCfg.ciliaCount;
-  for (let i = 0; i < pCfg.ciliaCount; i++) {
+  const ciliaStep = pts.length / ciliaCount;
+  for (let i = 0; i < ciliaCount; i++) {
     const idx = Math.floor(i * ciliaStep) % pts.length;
     const pt = pts[idx];
     const dx = pt.x - player.x;
@@ -431,7 +571,7 @@ function drawPlayerCell(ctx, state, config) {
     const ty = nx;
     const sweepSign = tx * backX + ty * backY >= 0 ? 1 : -1;
     const wave = Math.sin(time * beatSpeed - i * 0.55);
-    const ciliaLen = 5.5 + wave * (1.4 + speed * 1.6);
+    const ciliaLen = ciliaBaseLen + wave * (1.4 + speed * 1.6);
 
     ctx.moveTo(pt.x, pt.y);
     ctx.quadraticCurveTo(
@@ -443,7 +583,36 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Prey sitting inside the U-shaped phagocytic cup, plus emerging vacuole ring
+  // Translucent defensive micro-spikes (Spiked Ectoplasm mutation)
+  if (spikeLevel > 0) {
+    const spikeCount = 10 + spikeLevel * 6;
+    const spikeLen = 5.5 + spikeLevel * 2.5;
+    ctx.save();
+    ctx.fillStyle = "rgba(210, 248, 255, 0.28)";
+    ctx.strokeStyle = "rgba(235, 252, 255, 0.55)";
+    ctx.lineWidth = 0.85;
+    const step = pts.length / spikeCount;
+    for (let i = 0; i < spikeCount; i++) {
+      const idx = Math.floor(i * step) % pts.length;
+      const pt = pts[idx];
+      const dx = pt.x - player.x;
+      const dy = pt.y - player.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = dx / len;
+      const ny = dy / len;
+      const tx = -ny * 2.6;
+      const ty = nx * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(pt.x + tx, pt.y + ty);
+      ctx.lineTo(pt.x + nx * spikeLen, pt.y + ny * spikeLen);
+      ctx.lineTo(pt.x - tx, pt.y - ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   for (const e of player.engulfing) {
     const ex = player.x + (e.rx ?? Math.cos(e.angle) * e.dist * player.radius);
     const ey = player.y + (e.ry ?? Math.sin(e.angle) * e.dist * player.radius);
@@ -489,23 +658,33 @@ function drawPlayerCell(ctx, state, config) {
     player.y,
     player.radius * 1.4
   );
-  grad.addColorStop(0, theme.cellCoreGlow);
-  grad.addColorStop(1, theme.cellEdgeFill);
+  if (chromLevel > 0) {
+    // Iridescent cyan-violet dark-field sheen
+    grad.addColorStop(0, "rgba(155, 225, 255, 0.30)");
+    grad.addColorStop(0.55, "rgba(135, 115, 235, 0.18)");
+    grad.addColorStop(1, theme.cellEdgeFill);
+  } else {
+    grad.addColorStop(0, theme.cellCoreGlow);
+    grad.addColorStop(1, theme.cellEdgeFill);
+  }
   ctx.fillStyle = grad;
   ctx.fill();
 
   ctx.strokeStyle =
-    player.hitFlash > 0.1 ? "rgba(255, 160, 140, 0.95)" : theme.cellMembraneStroke;
-  ctx.lineWidth = 1.25;
+    player.hitFlash > 0.1
+      ? "rgba(255, 160, 140, 0.95)"
+      : chromLevel > 0
+      ? "rgba(205, 225, 255, 0.92)"
+      : theme.cellMembraneStroke;
+  ctx.lineWidth = 1.25 + wallLevel * 0.35;
   ctx.stroke();
 
-  // Normal-based inset keeps the double wall smooth along the curved cup arms
-  const innerPts = getInsetPoints(pts, 2.3);
+  const innerPts = getInsetPoints(pts, 2.3 + wallLevel * 0.9);
   traceSmoothClosedLoop(ctx, innerPts);
   ctx.save();
-  ctx.globalAlpha = 0.55;
+  ctx.globalAlpha = Math.min(0.92, 0.55 + wallLevel * 0.1);
   ctx.strokeStyle = theme.cellMembraneStroke;
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 0.9 + wallLevel * 0.25;
   ctx.stroke();
   ctx.restore();
 
@@ -525,6 +704,9 @@ function drawPlayerCell(ctx, state, config) {
     );
     ctx.stroke();
   }
+
+  // Mitochondria (extra unlocked by Mito Bloom mutation)
+  drawMitochondria(ctx, player, time, theme, mitoLevel);
 
   for (let idx = 0; idx < player.digesting.length; idx++) {
     const d = player.digesting[idx];
@@ -599,14 +781,17 @@ function drawPlayerCell(ctx, state, config) {
   const nucOffY = player.nucleus ? player.nucleus.oy : 0;
   const nucX = player.x + Math.cos(player.heading) * (player.radius * 0.14) + nucOffX;
   const nucY = player.y + Math.sin(player.heading) * (player.radius * 0.14) + nucOffY;
-  const nucR = player.radius * 0.28;
-  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.4);
+  const nucR = player.radius * (0.28 + biolumLevel * 0.03);
+
+  drawInternalRibbons(ctx, player, nucX, nucY, nucR, time, theme, erLevel);
+
+  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.45);
   nucGrad.addColorStop(0, theme.nucleusCore);
   nucGrad.addColorStop(0.55, theme.nucleusGlow);
   nucGrad.addColorStop(1, "rgba(180, 245, 235, 0)");
   ctx.fillStyle = nucGrad;
   ctx.beginPath();
-  ctx.arc(nucX, nucY, nucR * 1.4, 0, Math.PI * 2);
+  ctx.arc(nucX, nucY, nucR * 1.45, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -658,7 +843,7 @@ function drawHUD(ctx, viewW, viewH, state) {
 }
 
 export function renderFrame(ctx, viewW, viewH, state, config) {
-  const { camera, layers, foods, enemies, time } = state;
+  const { camera, layers, foods, accelerators, enemies, time } = state;
   const { world, theme } = config;
 
   const bgGrad = ctx.createRadialGradient(
@@ -701,6 +886,11 @@ export function renderFrame(ctx, viewW, viewH, state, config) {
 
   for (const f of foods) {
     drawSingleFood(ctx, f.x, f.y, f.radius, f.phase, f.wobbleSpeed, time, theme, camera.zoom, f.underCellAlpha ?? 0);
+  }
+  if (accelerators) {
+    for (const a of accelerators) {
+      drawAccelerator(ctx, a, time, theme, camera.zoom);
+    }
   }
   for (const e of enemies) {
     drawEnemyCell(ctx, e, time, theme);
