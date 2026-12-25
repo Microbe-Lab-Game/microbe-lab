@@ -1002,6 +1002,66 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
+  // Periodic Cytokine Spore Cloud secretion (weakens & chips nearby enemies)
+  if (cloudLevel > 0) {
+    state.cytokineTimer = (state.cytokineTimer ?? 3.5) - dt;
+    if (state.cytokineTimer <= 0) {
+      const interval = Math.max(2.6, 6.2 - cloudLevel * 0.8);
+      state.cytokineTimer = interval;
+      const cloudR = p.radius * (1.85 + cloudLevel * 0.38);
+      const spores = [];
+      const sporeCount = 14 + cloudLevel * 5;
+      for (let s = 0; s < sporeCount; s++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * 0.45;
+        spores.push({
+          angle: a,
+          dist: d,
+          speed: 0.35 + Math.random() * 0.65,
+          size: 1.6 + Math.random() * 2.2,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      state.cytokineClouds.push({
+        x: p.x,
+        y: p.y,
+        radius: p.radius * 0.6,
+        maxRadius: cloudR,
+        life: 3.6 + cloudLevel * 0.4,
+        maxLife: 3.6 + cloudLevel * 0.4,
+        tickTimer: 0.2,
+        spores,
+      });
+      state.soundEvents.push({ type: "boost" });
+    }
+  }
+
+  for (let i = state.cytokineClouds.length - 1; i >= 0; i--) {
+    const c = state.cytokineClouds[i];
+    c.life -= dt;
+    c.radius += (c.maxRadius - c.radius) * Math.min(1, dt * 2.8);
+    c.tickTimer -= dt;
+
+    if (c.tickTimer <= 0) {
+      c.tickTimer = 0.45;
+      const dmgFrac = 0.055 + cloudLevel * 0.018;
+      for (const e of state.enemies) {
+        if (e.state === "edible" || e.state === "mitosis") continue;
+        const d = Math.hypot(e.x - c.x, e.y - c.y);
+        if (d <= c.radius + e.radius) {
+          e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius * (1 - dmgFrac));
+          e.hitFlash = 0.65;
+          e.vx *= 0.86;
+          e.vy *= 0.86;
+        }
+      }
+    }
+
+    if (c.life <= 0) {
+      state.cytokineClouds.splice(i, 1);
+    }
+  }
+  
   // Growth Accelerator molecule spawning & pickup
   if (state.accelerators.length < aCfg.maxActive) {
     state.acceleratorTimer -= dt;
