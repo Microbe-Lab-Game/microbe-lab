@@ -790,7 +790,7 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
-  if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
+    if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
     let nearest = null;
     let bestD = Infinity;
     for (const a of state.accelerators) {
@@ -802,24 +802,47 @@ function drawPlayerCell(ctx, state, config) {
     }
     if (nearest) {
       const dirAngle = Math.atan2(nearest.y - player.y, nearest.x - player.x);
-      const maxSenseDist = 900 + chemoLevel * 180;
+      const maxSenseDist = 950 + chemoLevel * 200;
       const proximity = Math.max(0, Math.min(1, 1 - bestD / maxSenseDist));
 
       if (proximity > 0.04) {
-        const arcSpan = 0.55 + proximity * 0.45;
+        const pulse = 0.88 + Math.sin(time * (3.5 + proximity * 4.5)) * 0.12;
+        const glowStrength = proximity * pulse;
+        const span = 0.65 + proximity * 0.35;
+
         ctx.save();
-        ctx.strokeStyle = `rgba(145, 255, 225, ${(proximity * 0.72).toFixed(3)})`;
-        ctx.lineWidth = 2.0 + proximity * 4.5;
         ctx.lineCap = "round";
-        ctx.shadowColor = "rgba(120, 255, 215, 0.85)";
-        ctx.shadowBlur = 6 + proximity * 14;
-        ctx.beginPath();
-        ctx.arc(player.x, player.y, player.radius + 1.5, dirAngle - arcSpan, dirAngle + arcSpan);
-        ctx.stroke();
+        ctx.lineJoin = "round";
+        ctx.shadowColor = "rgba(120, 255, 220, 0.9)";
+        ctx.shadowBlur = 8 + glowStrength * 16;
+
+        for (let i = 0; i < pts.length; i++) {
+          const p0 = pts[i];
+          const p1 = pts[(i + 1) % pts.length];
+          const midAng = Math.atan2(
+            (p0.y + p1.y) * 0.5 - player.y,
+            (p0.x + p1.x) * 0.5 - player.x
+          );
+          const diff = Math.abs(wrapAngle(midAng - dirAngle));
+          if (diff >= span) continue;
+
+          // Smooth cosine falloff so the glow fades seamlessly into the rest of the membrane
+          const weight = Math.pow(Math.cos((diff / span) * (Math.PI * 0.5)), 1.6);
+          const alpha = glowStrength * weight * 0.88;
+          if (alpha < 0.02) continue;
+
+          ctx.strokeStyle = `rgba(155, 255, 230, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 1.4 + weight * (2.2 + glowStrength * 2.8);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }
   }
+
 
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
