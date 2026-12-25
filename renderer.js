@@ -4,11 +4,12 @@
  * HOW:  Draws the dark-field microscope view, 3-layer parallax debris,
  *       drifting food microbes, glowing hexagonal Growth Accelerator molecules,
  *       matching-aesthetic enemy cells WITH independently sloshing internals,
+ *       organic mitosis pinching animation, armored rim telegraphing,
  *       player cell with a smooth U-shaped phagocytic cup, all visual
  *       mutations (double wall, dense cilia, micro-spikes, mitochondria,
- *       ER ribbons, bioluminescent halo, chromatic shift, chemo-sense tick),
- *       varied tapering flagella, random Brownian enzyme clouds, immune boost
- *       halo, and microscope magnification HUD.
+ *       ER ribbons, bioluminescent halo, chromatic shift, proximity-based
+ *       membrane chemo-sense glow), varied tapering flagella, random Brownian
+ *       enzyme clouds, immune boost halo, and microscope magnification HUD.
  * WHY:  Keeping drawing separate from simulation lets us tune visuals cleanly.
  */
 
@@ -228,7 +229,6 @@ function drawAccelerator(ctx, a, time, theme, zoom) {
   ctx.save();
   ctx.translate(a.x, a.y);
 
-  // Soft outer bioluminescent aura
   const grad = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.6);
   grad.addColorStop(0, theme.acceleratorGlow || "rgba(95, 245, 210, 0.42)");
   grad.addColorStop(1, "rgba(95, 245, 210, 0)");
@@ -239,7 +239,6 @@ function drawAccelerator(ctx, a, time, theme, zoom) {
 
   ctx.rotate(a.rot);
 
-  // Outer hexagonal crystal lattice
   ctx.strokeStyle = theme.acceleratorStroke || "rgba(165, 255, 235, 0.9)";
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -253,7 +252,6 @@ function drawAccelerator(ctx, a, time, theme, zoom) {
   ctx.closePath();
   ctx.stroke();
 
-  // Inner counter-rotated diamond core
   ctx.rotate(-a.rot * 2.1);
   ctx.fillStyle = theme.acceleratorCore || "rgba(215, 255, 245, 0.96)";
   ctx.beginPath();
@@ -305,7 +303,17 @@ function drawEnemyCell(ctx, e, time, theme) {
     const wobble =
       Math.sin(theta * 3 + time * 2.1 + e.phase) * 0.04 +
       Math.cos(theta * 5 - time * 1.4 + e.phase) * 0.02;
-    const lr = r * (1 + wobble);
+    let lr = r * (1 + wobble);
+
+    // Smooth peanut/figure-eight elongation and pinch during mitosis
+    if (e.state === "mitosis") {
+      const mp = e.mitosisProgress ?? 0;
+      const rel = theta - (e.mitosisAxis ?? 0);
+      const stretch = Math.cos(rel * 2) * (0.36 * mp);
+      const pinch = -Math.pow(Math.abs(Math.sin(rel)), 2.2) * (0.58 * mp * mp);
+      lr *= 1 + stretch + pinch;
+    }
+
     pts.push({
       x: e.x + Math.cos(theta) * lr,
       y: e.y + Math.sin(theta) * lr,
@@ -333,8 +341,9 @@ function drawEnemyCell(ctx, e, time, theme) {
   ctx.fillStyle = grad;
   ctx.fill();
 
+  // Slightly thicker rim telegraphs armored/apex enemies that must be flanked from behind
   ctx.strokeStyle = e.hitFlash > 0.1 ? "rgba(255, 255, 255, 0.95)" : pal.membraneStroke;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = e.armored ? 2.1 : 1.2;
   ctx.stroke();
 
   const innerPts = getInsetPoints(pts, 2.0);
@@ -386,19 +395,39 @@ function drawEnemyCell(ctx, e, time, theme) {
     ctx.restore();
   }
 
-  const nucOffX = e.nucleus ? e.nucleus.ox : 0;
-  const nucOffY = e.nucleus ? e.nucleus.oy : 0;
-  const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
-  const nucY = e.y + Math.sin(e.heading) * (r * 0.12) + nucOffY;
-  const nucR = r * 0.26;
-  const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.35);
-  nucGrad.addColorStop(0, pal.nucleusCore);
-  nucGrad.addColorStop(0.55, pal.nucleusGlow);
-  nucGrad.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = nucGrad;
-  ctx.beginPath();
-  ctx.arc(nucX, nucY, nucR * 1.35, 0, Math.PI * 2);
-  ctx.fill();
+  // Enemy nucleus (splits into two drifting daughter nuclei during mitosis)
+  if (e.state === "mitosis") {
+    const mp = e.mitosisProgress ?? 0;
+    const axis = e.mitosisAxis ?? 0;
+    const offset = mp * r * 0.45;
+    const nucR = r * 0.22;
+    for (const sign of [-1, 1]) {
+      const nx = e.x + Math.cos(axis) * offset * sign;
+      const ny = e.y + Math.sin(axis) * offset * sign;
+      const nucGrad = ctx.createRadialGradient(nx, ny, nucR * 0.1, nx, ny, nucR * 1.35);
+      nucGrad.addColorStop(0, pal.nucleusCore);
+      nucGrad.addColorStop(0.55, pal.nucleusGlow);
+      nucGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = nucGrad;
+      ctx.beginPath();
+      ctx.arc(nx, ny, nucR * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    const nucOffX = e.nucleus ? e.nucleus.ox : 0;
+    const nucOffY = e.nucleus ? e.nucleus.oy : 0;
+    const nucX = e.x + Math.cos(e.heading) * (r * 0.12) + nucOffX;
+    const nucY = e.y + Math.sin(e.heading) * (r * 0.12) + nucOffY;
+    const nucR = r * 0.26;
+    const nucGrad = ctx.createRadialGradient(nucX, nucY, nucR * 0.1, nucX, nucY, nucR * 1.35);
+    nucGrad.addColorStop(0, pal.nucleusCore);
+    nucGrad.addColorStop(0.55, pal.nucleusGlow);
+    nucGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = nucGrad;
+    ctx.beginPath();
+    ctx.arc(nucX, nucY, nucR * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -482,7 +511,6 @@ function drawPlayerCell(ctx, state, config) {
   const erLevel = u.er_ribbons || 0;
   const chemoLevel = u.chemo_sense || 0;
 
-  // Bioluminescent Core expanded outer halo
   if (biolumLevel > 0) {
     ctx.save();
     const bR = player.radius * (1.4 + biolumLevel * 0.35);
@@ -521,34 +549,8 @@ function drawPlayerCell(ctx, state, config) {
     ctx.restore();
   }
 
-  // Chemo-Sense Pulse: faint compass tick pointing to nearest Growth Accelerator
-  if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
-    let nearest = null;
-    let bestD = Infinity;
-    for (const a of state.accelerators) {
-      const d = Math.hypot(a.x - player.x, a.y - player.y);
-      if (d < bestD) {
-        bestD = d;
-        nearest = a;
-      }
-    }
-    if (nearest) {
-      const ang = Math.atan2(nearest.y - player.y, nearest.x - player.x);
-      const tickR = player.radius + grabRange;
-      ctx.save();
-      ctx.strokeStyle = theme.acceleratorStroke || "rgba(165, 255, 235, 0.9)";
-      ctx.globalAlpha = 0.65;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, tickR, ang - 0.14, ang + 0.14);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
   drawTrailingFlagella(ctx, player.flagella, theme.cellCiliaStroke);
 
-  // Outer cilia fringe (scales denser & longer with Dense Cilia mutation)
   const backX = -Math.cos(player.heading);
   const backY = -Math.sin(player.heading);
   const beatSpeed = 5 + speed * 14;
@@ -583,7 +585,6 @@ function drawPlayerCell(ctx, state, config) {
   }
   ctx.stroke();
 
-  // Translucent defensive micro-spikes (Spiked Ectoplasm mutation)
   if (spikeLevel > 0) {
     const spikeCount = 10 + spikeLevel * 6;
     const spikeLen = 5.5 + spikeLevel * 2.5;
@@ -659,7 +660,6 @@ function drawPlayerCell(ctx, state, config) {
     player.radius * 1.4
   );
   if (chromLevel > 0) {
-    // Iridescent cyan-violet dark-field sheen
     grad.addColorStop(0, "rgba(155, 225, 255, 0.30)");
     grad.addColorStop(0.55, "rgba(135, 115, 235, 0.18)");
     grad.addColorStop(1, theme.cellEdgeFill);
@@ -688,6 +688,38 @@ function drawPlayerCell(ctx, state, config) {
   ctx.stroke();
   ctx.restore();
 
+  // Subtle proximity-based chemo-sense: membrane thickens & glows gently toward nearest accelerator
+  if (chemoLevel > 0 && state.accelerators && state.accelerators.length > 0) {
+    let nearest = null;
+    let bestD = Infinity;
+    for (const a of state.accelerators) {
+      const d = Math.hypot(a.x - player.x, a.y - player.y);
+      if (d < bestD) {
+        bestD = d;
+        nearest = a;
+      }
+    }
+    if (nearest) {
+      const dirAngle = Math.atan2(nearest.y - player.y, nearest.x - player.x);
+      const maxSenseDist = 900 + chemoLevel * 180;
+      const proximity = Math.max(0, Math.min(1, 1 - bestD / maxSenseDist));
+
+      if (proximity > 0.04) {
+        const arcSpan = 0.55 + proximity * 0.45;
+        ctx.save();
+        ctx.strokeStyle = `rgba(145, 255, 225, ${(proximity * 0.72).toFixed(3)})`;
+        ctx.lineWidth = 2.0 + proximity * 4.5;
+        ctx.lineCap = "round";
+        ctx.shadowColor = "rgba(120, 255, 215, 0.85)";
+        ctx.shadowBlur = 6 + proximity * 14;
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius + 1.5, dirAngle - arcSpan, dirAngle + arcSpan);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
   ctx.strokeStyle = theme.vacuoleStroke;
   ctx.lineWidth = 1;
   for (const v of player.vacuoles) {
@@ -705,7 +737,6 @@ function drawPlayerCell(ctx, state, config) {
     ctx.stroke();
   }
 
-  // Mitochondria (extra unlocked by Mito Bloom mutation)
   drawMitochondria(ctx, player, time, theme, mitoLevel);
 
   for (let idx = 0; idx < player.digesting.length; idx++) {
