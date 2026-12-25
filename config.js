@@ -33,17 +33,18 @@ export const CONFIG = {
     baseZoom: 1.0,
   },
 
-  // Disease-themed level presets for the Start Screen
+    // Disease-themed level presets for the Start Screen
   presets: [
     {
       id: "virus",
       name: "Viral Culture",
-      subtitle: "Fast RNA replication • x800 start",
+      subtitle: "Spherical, polyhedral, helical & phage • x800",
       badge: "RNA",
       accent: "#7df9ff",
-      startMagIndex: 0,        // Starts zoomed in at x800
+      enemyFamily: "virus",
+      startMagIndex: 0,
       dnaType: "RNA",
-      dnaGoal: 6,
+      dnaGoal: 3000,
       enemyCount: 16,
       largerSpawnChance: 0.52,
       foodCount: 80,
@@ -54,15 +55,35 @@ export const CONFIG = {
       },
     },
     {
+      id: "bacteria",
+      name: "Bacterial Colony",
+      subtitle: "Cocci, bacilli & spiral cells • x400",
+      badge: "DNA",
+      accent: "#a8ff8a",
+      enemyFamily: "bacteria",
+      startMagIndex: 1,
+      dnaType: "DNA",
+      dnaGoal: 4500,
+      enemyCount: 14,
+      largerSpawnChance: 0.54,
+      foodCount: 78,
+      themeOverrides: {
+        backgroundInner: "#0c1814",
+        dishRimStroke: "rgba(165, 245, 175, 0.30)",
+        dishRimGlow: "rgba(85, 190, 110, 0.14)",
+      },
+    },
+    {
       id: "parasite",
       name: "Parasite Sample",
-      subtitle: "Balanced dark-field dish • x200 start",
+      subtitle: "Giardia, Chilomastix, microfilariae & nematodes • x200",
       badge: "DNA",
       accent: "#7ef0c8",
-      startMagIndex: 2,        // Classic x200 start
+      enemyFamily: "parasite",
+      startMagIndex: 2,
       dnaType: "DNA",
-      dnaGoal: 8,
-      enemyCount: 14,
+      dnaGoal: 6000,
+      enemyCount: 13,
       largerSpawnChance: 0.56,
       foodCount: 75,
       themeOverrides: {
@@ -74,12 +95,13 @@ export const CONFIG = {
     {
       id: "zen",
       name: "Zen Observation",
-      subtitle: "Relaxed free-swim • No boss",
+      subtitle: "Relaxed free-swim • Choose your microbes",
       badge: "FREE",
       accent: "#ffd88a",
+      enemyFamily: "bacteria", // Overridden by user choice on Start Screen
       startMagIndex: 2,
       dnaType: "DNA",
-      dnaGoal: 0,              // 0 = endless observation mode
+      dnaGoal: 0,
       enemyCount: 8,
       largerSpawnChance: 0.25,
       foodCount: 95,
@@ -91,11 +113,12 @@ export const CONFIG = {
     },
   ],
 
+
   // Player single-cell physics (40px radius = 80px starting diameter)
   player: {
     baseRadius: 40,
     minRadius: 24,
-    maxRadius: 122,
+    maxRadius: 108,
     maxSpeed: 360,
     acceleration: 820,
     drag: 2.8,
