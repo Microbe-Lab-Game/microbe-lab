@@ -598,6 +598,7 @@ export function createInitialState(config) {
       purity: 100,
     },
     dnaDrops: [],
+    cytokineClouds: [], cytokineTimer: 3.5,
     boss: null,
     acceleratorTimer: aCfg.respawnDelay,
     mutationPicker: {
@@ -700,6 +701,7 @@ export function updateSimulation(state, input, config, dt) {
   const fleeRangeMult = 1 + (u.chromatic_shift || 0) * 0.22;
   const maxCap = eCfg.maxAbsoluteRadius ?? 138;
   const spikeLv = u.spiked_ectoplasm || 0;
+  const cloudLevel = u.cytokine_cloud || 0;
 
   p.prevVx = p.vx;
   p.prevVy = p.vy;
