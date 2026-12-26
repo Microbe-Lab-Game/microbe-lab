@@ -562,18 +562,21 @@ export function createCodeBreaker({ onComplete, onSound }) {
     }
   }
 
-  function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alpha = 1) {
+function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Soft outer halo
+    // Soft outer halo (uses globalAlpha so both hex and rgba() colors work safely)
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.24;
     const grad = ctx.createRadialGradient(x, y, r * 0.15, x, y, r * 1.9);
-    grad.addColorStop(0, `${color}38`);
-    grad.addColorStop(1, `${color}00`);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(x, y, r * 1.9, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
     // Inner translucent cell fill
     ctx.fillStyle = isOpenSocket ? "rgba(8, 22, 36, 0.45)" : "rgba(10, 28, 42, 0.72)";
@@ -591,11 +594,14 @@ export function createCodeBreaker({ onComplete, onSound }) {
     ctx.setLineDash([]);
 
     // Delicate inner concentric ring
-    ctx.strokeStyle = `${color}55`;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(x, y, r * 0.74, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
 
     if (label) {
       ctx.fillStyle = color;
@@ -604,6 +610,9 @@ export function createCodeBreaker({ onComplete, onSound }) {
       ctx.textBaseline = "middle";
       ctx.fillText(label, x, y + 0.5);
     }
+
+    ctx.restore();
+  }
 
     ctx.restore();
   }
