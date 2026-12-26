@@ -192,14 +192,13 @@ export function createCodeBreaker({ onComplete, onSound }) {
   let elapsed = 0;
   const maxTime = 18.0;
 
-  // Screen origin of the zoom-in (updated from player cell/nucleus when open() is called)
   let originX = vw * 0.5;
   let originY = vh * 0.5;
 
   let rungs = [];
   let floatingBases = [];
   let ambientNodes = [];
-  let dragging = null; // { baseObj, pointerId, offsetX, offsetY }
+  let dragging = null;
 
   const ribosome = {
     x: 0,
@@ -265,12 +264,11 @@ export function createCodeBreaker({ onComplete, onSound }) {
       });
     }
 
-    // Spawn 5 matching floating bases + 2 decoys so dragging feels rich & tactile
+    // 5 matching floating bases + 2 decoys
     const trayChars = rungs.map((r) => r.expected);
     trayChars.push(pool[Math.floor(Math.random() * pool.length)]);
     trayChars.push(pool[Math.floor(Math.random() * pool.length)]);
 
-    // Shuffle tray
     for (let i = trayChars.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [trayChars[i], trayChars[j]] = [trayChars[j], trayChars[i]];
@@ -330,7 +328,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
 
-    // Pick closest unused floating base within generous touch radius
     let best = null;
     let bestDist = 42;
     for (const b of floatingBases) {
@@ -367,7 +364,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
 
     if (phase !== "playing") return;
 
-    // Check drop against open sockets
     let closestRung = null;
     let closestDist = 56;
     for (const r of rungs) {
@@ -392,7 +388,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
           startRibosomePass(true);
         }
       } else {
-        // Elastic rejection wobble back to tray
         mistakes += 1;
         elapsed = Math.min(maxTime, elapsed + 1.2);
         b.rejectedTimer = 0.45;
@@ -455,7 +450,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
     globalTime += dt;
     phaseTime += dt;
 
-    // Ambient chromatin nodes drift softly
     for (const n of ambientNodes) {
       n.x += n.vx * dt;
       n.y += n.vy * dt;
@@ -465,7 +459,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
       if (n.y > vh + 20) n.y = -20;
     }
 
-    // Spring-damper snap animation on rung sockets
     for (const r of rungs) {
       const f = (1 - r.snapScale) * 140;
       r.snapVel += f * dt;
@@ -492,7 +485,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
         startRibosomePass(false);
       }
 
-      // Elastic inertia for floating base nodes
       for (const b of floatingBases) {
         if (b.used) continue;
         if (b.rejectedTimer > 0) b.rejectedTimer = Math.max(0, b.rejectedTimer - dt);
@@ -530,7 +522,6 @@ export function createCodeBreaker({ onComplete, onSound }) {
       const tx = first.mx - 54 + (last.mx + 54 - (first.mx - 54)) * easeInOutCubic(ribosome.progress);
       const ty = first.my + Math.sin(ribosome.progress * Math.PI * 2) * 8;
 
-      // Elastic spring-lag tracking for the ribosome body
       ribosome.vx += (tx - ribosome.x) * 42 * dt;
       ribosome.vy += (ty - ribosome.y) * 42 * dt;
       ribosome.vx *= Math.max(0, 1 - 7.5 * dt);
@@ -562,11 +553,11 @@ export function createCodeBreaker({ onComplete, onSound }) {
     }
   }
 
-function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alpha = 1) {
+  function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Soft outer halo (uses globalAlpha so both hex and rgba() colors work safely)
+    // Soft outer halo (uses globalAlpha so both hex and rgba() colors are always valid)
     ctx.save();
     ctx.globalAlpha = alpha * 0.24;
     const grad = ctx.createRadialGradient(x, y, r * 0.15, x, y, r * 1.9);
@@ -614,9 +605,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
     ctx.restore();
   }
 
-    ctx.restore();
-  }
-
   function drawRibosome(x, y, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -625,7 +613,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
     const breathe = 1 + Math.sin(ribosome.pulse) * 0.04;
     ctx.scale(breathe, 1 / breathe);
 
-    // Subtle soft glow
     const g = ctx.createRadialGradient(0, 0, 8, 0, 0, 74);
     g.addColorStop(0, "rgba(126, 240, 200, 0.22)");
     g.addColorStop(1, "rgba(126, 240, 200, 0)");
@@ -643,7 +630,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
     ctx.fill();
     ctx.stroke();
 
-    // Inner mesh rings inside large subunit
     ctx.strokeStyle = "rgba(125, 249, 255, 0.28)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -675,7 +661,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
   function render() {
     ctx.clearRect(0, 0, vw, vh);
 
-    // Compute smooth optical zoom & crossfade progress
     let zoomProgress = 1;
     let contentAlpha = 1;
     if (phase === "entering") {
@@ -687,7 +672,7 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
       contentAlpha = 1 - e;
     }
 
-    // 1. Dark-field nuclear interior backdrop (fades in smoothly as you zoom in)
+    // 1. Dark-field nuclear interior backdrop
     const bgAlpha = phase === "exiting" ? contentAlpha : zoomProgress * 0.96;
     const bg = ctx.createRadialGradient(
       originX * (1 - zoomProgress) + vw * 0.5 * zoomProgress,
@@ -731,7 +716,7 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
     ctx.save();
     ctx.globalAlpha = contentAlpha;
 
-    // Subtle drifting chromatin network lines & nodes
+    // Ambient chromatin network lines & nodes
     ctx.strokeStyle = "rgba(130, 225, 245, 0.07)";
     ctx.lineWidth = 1;
     for (let i = 0; i < ambientNodes.length; i++) {
@@ -752,13 +737,12 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
       ctx.fill();
     }
 
-    // 3. Draw double-helix wireframe backbone rails
+    // 3. Double-helix wireframe backbone rails
     const pts = rungs.map(getRungPositions);
     if (pts.length >= 2) {
       ctx.strokeStyle = "rgba(150, 240, 235, 0.42)";
       ctx.lineWidth = 2;
 
-      // Top rail
       ctx.beginPath();
       ctx.moveTo(pts[0].tx - 34, pts[0].ty);
       for (let i = 0; i < pts.length; i++) {
@@ -767,7 +751,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
       ctx.lineTo(pts[pts.length - 1].tx + 34, pts[pts.length - 1].ty);
       ctx.stroke();
 
-      // Bottom rail
       ctx.beginPath();
       ctx.moveTo(pts[0].bx - 34, pts[0].by);
       for (let i = 0; i < pts.length; i++) {
@@ -777,15 +760,14 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
       ctx.stroke();
     }
 
-    // 4. Draw rungs, template base nodes, and open/filled sockets
+    // 4. Rungs, template base nodes, and open/filled sockets
     rungs.forEach((r, idx) => {
       const pos = pts[idx];
       const topColor = BASE_COLORS[r.topBase];
       const expColor = BASE_COLORS[r.expected];
 
-      // Connecting hydrogen-bond wireframe line
       if (r.filled) {
-        ctx.strokeStyle = r.zipped ? "#7ef0c8" : `${expColor}aa`;
+        ctx.strokeStyle = r.zipped ? "#7ef0c8" : expColor;
         ctx.lineWidth = r.zipped ? 2.6 : 1.6;
         ctx.beginPath();
         ctx.moveTo(pos.tx, pos.ty + 21);
@@ -802,19 +784,16 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
         ctx.setLineDash([]);
       }
 
-      // Top fixed template base
       drawWireframeNode(pos.tx, pos.ty, 22, topColor, r.topBase, false, 1);
 
-      // Bottom socket (open dashed or snapped filled)
       if (r.filled) {
         const fillColor = r.zipped ? "#7ef0c8" : BASE_COLORS[r.filled];
         drawWireframeNode(pos.bx, pos.by, 22 * r.snapScale, fillColor, r.filled, false, 1);
       } else {
         const pulse = 1 + Math.sin(globalTime * 4 + r.phase) * 0.06;
-        drawWireframeNode(pos.bx, pos.by, 22 * pulse, "rgba(180, 235, 250, 0.65)", "?", true, 0.92);
+        drawWireframeNode(pos.bx, pos.by, 22 * pulse, "#b4ebfa", "?", true, 0.85);
       }
 
-      // Zip stabilization burst ring
       if (r.zipFlash > 0) {
         ctx.save();
         ctx.globalAlpha = r.zipFlash;
@@ -875,7 +854,6 @@ function drawWireframeNode(x, y, r, color, label = "", isOpenSocket = false, alp
     elapsed = 0;
     dragging = null;
 
-    // Anchor the optical zoom origin to the player's actual nucleus on screen
     if (state?.player && state?.camera) {
       const nx = state.player.x + (state.player.nucleus?.ox ?? 0);
       const ny = state.player.y + (state.player.nucleus?.oy ?? 0);
