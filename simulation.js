@@ -598,7 +598,8 @@ export function createInitialState(config) {
       purity: 100,
     },
     dnaDrops: [],
-    cytokineClouds: [], cytokineTimer: 3.5,
+    cytokineClouds: [],
+    cytokineTimer: 3.5,
     boss: null,
     acceleratorTimer: aCfg.respawnDelay,
     mutationPicker: {
@@ -1002,12 +1003,121 @@ export function updateSimulation(state, input, config, dt) {
     }
   }
 
-// Max edible diameter = 80% of gap between player membrane and nucleus outer wall (~0.29 * p.radius radius)
+  // Max edible diameter = 80% of gap between player membrane and nucleus outer wall (~0.29 * p.radius radius)
   const paletteCount = theme.enemyPalettes ? theme.enemyPalettes.length : 1;
   const edibleThreshold = p.radius * Math.min(0.46, 0.29 + (u.acidic_breakdown || 0) * 0.04);
   const zoomScale = 1 / Math.max(0.1, state.camera.zoom);
   const detectRange = eCfg.detectRange * zoomScale;
   const loseRange = eCfg.loseRange * zoomScale;
+
+  // Periodic Cytokine Spore Cloud secretion (weakens & chips nearby enemies)
+  if (cloudLevel > 0) {
+    state.cytokineTimer = (state.cytokineTimer ?? 3.5) - dt;
+    if (state.cytokineTimer <= 0) {
+      const interval = Math.max(2.6, 6.2 - cloudLevel * 0.8);
+      state.cytokineTimer = interval;
+      const cloudR = p.radius * (1.85 + cloudLevel * 0.38);
+      const spores = [];
+      const sporeCount = 14 + cloudLevel * 5;
+      for (let s = 0; s < sporeCount; s++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * 0.45;
+        spores.push({
+          angle: a,
+          dist: d,
+          speed: 0.35 + Math.random() * 0.65,
+          size: 1.6 + Math.random() * 2.2,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      state.cytokineClouds.push({
+        x: p.x,
+        y: p.y,
+        radius: p.radius * 0.6,
+        maxRadius: cloudR,
+        life: 3.6 + cloudLevel * 0.4,
+        maxLife: 3.6 + cloudLevel * 0.4,
+        tickTimer: 0.2,
+        spores,
+      });
+      state.soundEvents.push({ type: "boost" });
+    }
+  }
+
+  for (let i = state.cytokineClouds.length - 1; i >= 0; i--) {
+    const c = state.cytokineClouds[i];
+    c.life -= dt;
+    c.radius += (c.maxRadius - c.radius) * Math.min(1, dt * 2.8);
+    c.tickTimer -= dt;
+
+    if (c.tickTimer <= 0) {
+      c.tickTimer = 0.45;
+      const dmgFrac = 0.055 + cloudLevel * 0.018;
+      for (const e of state.enemies) {
+        if (e.state === "edible" || e.state === "mitosis") continue;
+        const d = Math.hypot(e.x - c.x, e.y - c.y);
+        if (d <= c.radius + e.radius) {
+          e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius * (1 - dmgFrac));
+          e.hitFlash = 0.65;
+          e.vx *= 0.86;
+          e.vy *= 0.86;
+        }
+      }
+    }
+
+    if (c.life <= 0) {
+      state.cytokineClouds.splice(i, 1);
+    }
+  }
+
+  // Growth Accelerator molecule spawning & pickup
+  if (state.accelerators.length < aCfg.maxActive) {
+    state.acceleratorTimer -= dt;
+    if (state.acceleratorTimer <= 0) {
+      state.accelerators.push(createAccelerator(world, aCfg, p.x, p.y, 340));
+      state.acceleratorTimer = aCfg.respawnDelay;
+    }
+  }
+
+  for (let i = state.accelerators.length - 1; i >= 0; i--) {
+    const a = state.accelerators[i];
+    a.x += a.vx * dt;
+    a.y += a.vy * dt;
+    a.rot += a.rotSpeed * dt;
+
+    const ad = Math.hypot(a.x, a.y);
+    const aLimit = world.radius - a.radius - 28;
+    if (ad > aLimit && ad > 0.0001) {
+      const anx = a.x / ad;
+      const any = a.y / ad;
+      a.x = anx * aLimit;
+      a.y = any * aLimit;
+      const dot = a.vx * anx + a.vy * any;
+      if (dot > 0) {
+        a.vx -= 2 * dot * anx;
+        a.vy -= 2 * dot * any;
+      }
+    }
+
+    const dist = Math.hypot(a.x - p.x, a.y - p.y);
+    if (dist <= p.radius + a.radius + aCfg.grabPadding) {
+      state.accelerators.splice(i, 1);
+      const choices = rollMutationChoices(p.upgrades, config);
+      if (choices.length > 0) {
+        state.mutationPicker.active = true;
+        state.mutationPicker.choices = choices;
+        state.soundEvents.push({ type: "mutation_open" });
+        return;
+      }
+    }
+  }
+
+  if ((u.adaptive_recovery || 0) > 0 && p.digesting.length > 0 && p.targetRadius < pCfg.maxRadius) {
+    p.targetRadius = Math.min(
+      pCfg.maxRadius,
+      p.targetRadius + (u.adaptive_recovery * 0.85) * dt
+    );
+  }
 
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     const e = state.enemies[i];
@@ -1118,117 +1228,7 @@ export function updateSimulation(state, input, config, dt) {
     e.x += e.vx * dt;
     e.y += e.vy * dt;
 
-  
-  // Periodic Cytokine Spore Cloud secretion (weakens & chips nearby enemies)
-  if (cloudLevel > 0) {
-    state.cytokineTimer = (state.cytokineTimer ?? 3.5) - dt;
-    if (state.cytokineTimer <= 0) {
-      const interval = Math.max(2.6, 6.2 - cloudLevel * 0.8);
-      state.cytokineTimer = interval;
-      const cloudR = p.radius * (1.85 + cloudLevel * 0.38);
-      const spores = [];
-      const sporeCount = 14 + cloudLevel * 5;
-      for (let s = 0; s < sporeCount; s++) {
-        const a = Math.random() * Math.PI * 2;
-        const d = Math.random() * 0.45;
-        spores.push({
-          angle: a,
-          dist: d,
-          speed: 0.35 + Math.random() * 0.65,
-          size: 1.6 + Math.random() * 2.2,
-          phase: Math.random() * Math.PI * 2,
-        });
-      }
-      state.cytokineClouds.push({
-        x: p.x,
-        y: p.y,
-        radius: p.radius * 0.6,
-        maxRadius: cloudR,
-        life: 3.6 + cloudLevel * 0.4,
-        maxLife: 3.6 + cloudLevel * 0.4,
-        tickTimer: 0.2,
-        spores,
-      });
-      state.soundEvents.push({ type: "boost" });
-    }
-  }
-
-  for (let i = state.cytokineClouds.length - 1; i >= 0; i--) {
-    const c = state.cytokineClouds[i];
-    c.life -= dt;
-    c.radius += (c.maxRadius - c.radius) * Math.min(1, dt * 2.8);
-    c.tickTimer -= dt;
-
-    if (c.tickTimer <= 0) {
-      c.tickTimer = 0.45;
-      const dmgFrac = 0.055 + cloudLevel * 0.018;
-      for (const e of state.enemies) {
-        if (e.state === "edible" || e.state === "mitosis") continue;
-        const d = Math.hypot(e.x - c.x, e.y - c.y);
-        if (d <= c.radius + e.radius) {
-          e.targetRadius = Math.max(edibleThreshold * 0.92, e.targetRadius * (1 - dmgFrac));
-          e.hitFlash = 0.65;
-          e.vx *= 0.86;
-          e.vy *= 0.86;
-        }
-      }
-    }
-
-    if (c.life <= 0) {
-      state.cytokineClouds.splice(i, 1);
-    }
-  }
-  
-  // Growth Accelerator molecule spawning & pickup
-  if (state.accelerators.length < aCfg.maxActive) {
-    state.acceleratorTimer -= dt;
-    if (state.acceleratorTimer <= 0) {
-      state.accelerators.push(createAccelerator(world, aCfg, p.x, p.y, 340));
-      state.acceleratorTimer = aCfg.respawnDelay;
-    }
-  }
-
-  for (let i = state.accelerators.length - 1; i >= 0; i--) {
-    const a = state.accelerators[i];
-    a.x += a.vx * dt;
-    a.y += a.vy * dt;
-    a.rot += a.rotSpeed * dt;
-
-    const ad = Math.hypot(a.x, a.y);
-    const aLimit = world.radius - a.radius - 28;
-    if (ad > aLimit && ad > 0.0001) {
-      const anx = a.x / ad;
-      const any = a.y / ad;
-      a.x = anx * aLimit;
-      a.y = any * aLimit;
-      const dot = a.vx * anx + a.vy * any;
-      if (dot > 0) {
-        a.vx -= 2 * dot * anx;
-        a.vy -= 2 * dot * any;
-      }
-    }
-
-    const dist = Math.hypot(a.x - p.x, a.y - p.y);
-    if (dist <= p.radius + a.radius + aCfg.grabPadding) {
-      state.accelerators.splice(i, 1);
-      const choices = rollMutationChoices(p.upgrades, config);
-      if (choices.length > 0) {
-        state.mutationPicker.active = true;
-        state.mutationPicker.choices = choices;
-        state.soundEvents.push({ type: "mutation_open" });
-        return;
-      }
-    }
-  }
-
-  if ((u.adaptive_recovery || 0) > 0 && p.digesting.length > 0 && p.targetRadius < pCfg.maxRadius) {
-    p.targetRadius = Math.min(
-      pCfg.maxRadius,
-      p.targetRadius + (u.adaptive_recovery * 0.85) * dt
-    );
-  }
-
-// Elastic soft-body membrane spring wobble for enemies
+    // Elastic soft-body membrane spring wobble for enemies
     if (e.membraneOffsets && e.membraneVel) {
       const mCount = e.membraneOffsets.length;
       for (let m = 0; m < mCount; m++) {
@@ -1253,7 +1253,6 @@ export function updateSimulation(state, input, config, dt) {
         const curr = e.spine[s];
         const sdx = curr.x - prev.x;
         const sdy = curr.y - prev.y;
-        const sdist = Math.hypot(sdx, sdy) || 0.0001;
         const baseAng = Math.atan2(sdy, sdx);
         const undulate =
           Math.sin(state.time * (5 + e.speedRatio * 9) - s * 0.72 + e.phase) *
